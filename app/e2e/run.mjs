@@ -25,7 +25,16 @@ async function check(id, run) {
         .catch(() => []);
       console.log(`      buttons: ${names.join(" | ")}`);
     }
-    console.log(`FAIL  ${id}  — ${String(error?.message ?? error).split("\n")[0]}`);
+    if (results.filter((r) => !r.ok).length === 1) {
+      const btns = await stage
+        .locator("button")
+        .evaluateAll((els) => els.slice(0, 20).map((e) => e.ariaLabel || e.textContent || ""))
+        .catch(() => []);
+      console.log(`      url: ${page.url()} | stage buttons: ${btns.join(" | ")}`);
+    }
+    const msg = String(error?.message ?? error).split("\n").slice(0, 4).join(" | ");
+    const loc = String(error?.stack ?? "").split("\n").find((l) => l.includes("run.mjs"));
+    console.log(`FAIL  ${id}  — ${msg}${loc ? ` (${loc.trim()})` : ""}`);
   }
 }
 
