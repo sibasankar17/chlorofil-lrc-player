@@ -28,12 +28,14 @@ async function check(id, run) {
     if (results.filter((r) => !r.ok).length === 1) {
       const btns = await stage
         .locator("button")
-        .evaluateAll((els) => els.slice(0, 20).map((e) => e.ariaLabel || e.textContent || ""))
+        .evaluateAll((els) => els.map((e) => e.ariaLabel || e.textContent || ""))
         .catch(() => []);
-      console.log(`      url: ${page.url()} | stage buttons: ${btns.join(" | ")}`);
+      console.log(`      url: ${page.url()} | buttons: ${btns.slice(0, 20).join(" | ")}`);
     }
-    const msg = String(error?.message ?? error).split("\n").slice(0, 4).join(" | ");
-    const loc = String(error?.stack ?? "").split("\n").find((l) => l.includes("run.mjs"));
+    const lines = String(error?.message ?? error).split("\n");
+    const msg = lines.slice(0, 4).join(" | ");
+    const stack = String(error?.stack ?? "").split("\n");
+    const loc = stack.find((l) => l.includes("run.mjs"));
     console.log(`FAIL  ${id}  — ${msg}${loc ? ` (${loc.trim()})` : ""}`);
   }
 }
