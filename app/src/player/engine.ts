@@ -433,7 +433,7 @@ function follow(store: WorkspaceStore, tools: CommandRegistry): void {
       const sameSong = songId !== null && songId === loadedSongId;
       const position = sameSong
         ? audio.currentTime
-        : resume !== null && resume.songId === songId
+        : resume?.songId === songId
           ? resume.position
           : 0;
       resume = null;
