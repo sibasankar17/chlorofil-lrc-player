@@ -1,0 +1,27 @@
+[project]
+name = "lrc-align"
+version = "0.1.0"
+description = "Word-level lyric timing, stem separation, acoustic analysis, and melodic/raag analysis"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.12,<3.13"
+
+[project.scripts]
+lrc-align = "lrc_align.cli:main"
+lrc-transcribe = "lrc_align.transcribe:main"
+lrc-export = "lrc_align.export:main"
+lrc-realign = "lrc_align.realign:main"
+lrc-analyze = "lrc_align.analyze:main"
+lrc-peaks = "lrc_align.peaks:main"
+lrc-stems = "lrc_align.stems:main"
+lrc-raag = "lrc_align.raag.cli:main"
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["lrc_align", "lrc_align.raag"]
+
+[tool.setuptools.package-data]
+"lrc_align.raag" = ["raags.json"]

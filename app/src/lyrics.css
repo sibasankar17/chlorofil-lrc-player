@@ -1,0 +1,319 @@
+/*
+ * The lyric stage (`views/LyricStage.tsx`): lines that roll so the sung one sits at the anchor,
+ * words that fill as they are sung, and what each transition looks like while a word is sung
+ * (`data-style`, see `lyrics/transitions.ts`). Custom properties the stage sets per frame:
+ * `--wp` a word's progress, `--lift` its arc, `--fx` its spectrum band, `--bass`, `--high`,
+ * `--beat` and `--tone` the audio's, `--d` a line's distance from the sung one.
+ */
+.lrc-lines {
+  --lrc-text: hsl(var(--foreground));
+  --lrc-unsung: hsl(var(--foreground) / 0.42);
+  --lrc-muted: hsl(var(--muted-foreground));
+  --lrc-dim: hsl(var(--muted-foreground) / 0.6);
+  --lrc-spring: cubic-bezier(0.2, 0.8, 0.2, 1);
+  position: relative;
+  overflow: hidden;
+  min-height: 0;
+  -webkit-mask-image: linear-gradient(transparent, #000 16%, #000 84%, transparent);
+  mask-image: linear-gradient(transparent, #000 16%, #000 84%, transparent);
+}
+.lrc-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+  width: 100%;
+  border-radius: 8px;
+  padding: 7px 6px;
+  color: var(--lrc-muted);
+  scale: 0.93;
+  opacity: calc(1 - var(--d, 3) * 0.15);
+  filter: blur(calc(var(--d, 3) * 0.7px));
+  transition:
+    translate var(--roll, 0.75s) var(--lrc-spring),
+    scale 0.55s var(--lrc-spring),
+    opacity 0.5s,
+    filter 0.5s,
+    color 0.4s;
+}
+.lrc-lines[data-stamps="true"] .lrc-line {
+  grid-template-columns: 4.4rem minmax(0, 1fr);
+}
+.lrc-line .ts {
+  font-family: ui-monospace, monospace;
+  font-size: 0.68rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--lrc-dim);
+  text-align: left;
+}
+.lrc-lines:not([data-stamps="true"]) .ts {
+  display: none;
+}
+.lrc-line .tx {
+  font-family: "Iowan Old Style", "Palatino Linotype", "Noto Serif", Georgia, serif;
+  font-size: calc(clamp(1.15rem, 1.6vw + 0.5rem, 1.9rem) * var(--lyr-scale, 1));
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.lrc-lines[data-font="sans"] .tx {
+  font-family: inherit;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+}
+.lrc-lines[data-font="mono"] .tx {
+  font-family: ui-monospace, "DM Mono", monospace;
+  font-weight: 500;
+  font-size: calc(clamp(1rem, 1.2vw + 0.45rem, 1.5rem) * var(--lyr-scale, 1));
+}
+.lrc-lines[data-upper="true"] .tx {
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.lrc-lines[data-align="left"] .lrc-line {
+  text-align: left;
+  transform-origin: left center;
+}
+.lrc-lines[data-align="center"] .lrc-line {
+  text-align: center;
+  transform-origin: center;
+}
+.lrc-lines[data-align="right"] .lrc-line {
+  text-align: right;
+  transform-origin: right center;
+}
+.lrc-line.far {
+  visibility: hidden;
+}
+.lrc-line.on {
+  scale: 1;
+  opacity: 1;
+  filter: none;
+  color: var(--lrc-unsung);
+}
+.lrc-line.on .ts {
+  color: hsl(var(--primary));
+}
+.lrc-line.on .tx {
+  scale: calc(1 + var(--beat, 0) * 0.035 + var(--bass, 0) * 0.04);
+}
+.lrc-line:enabled:hover,
+.lrc-line:focus-visible {
+  opacity: 1;
+  filter: none;
+  color: var(--lrc-text);
+}
+.lrc-lines[data-lines="three"] .lrc-line {
+  opacity: calc((1 - var(--d, 3) * 0.15) * clamp(0, 2 - var(--d, 3), 1));
+}
+.lrc-lines[data-lines="focus"] .lrc-line:not(.on) {
+  opacity: 0;
+  pointer-events: none;
+}
+.lrc-lines[data-lines="three"],
+.lrc-lines[data-lines="focus"] {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.lrc-lines .w {
+  display: inline-block;
+  position: relative;
+  transition:
+    scale 0.18s var(--lrc-spring),
+    color 0.25s;
+}
+.lrc-line.on .w {
+  background: linear-gradient(
+    90deg,
+    var(--lrc-text) var(--wp, 0%),
+    var(--lrc-unsung) calc(var(--wp, 0%) + 12%)
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  transform: translateY(calc(var(--lift, 0) * -0.1em - var(--fx, 0) * 0.16em));
+}
+.lrc-line.on .w.now {
+  filter: drop-shadow(0 0 calc(0.16em + var(--high, 0) * 0.7em) var(--tone, hsl(var(--primary))));
+}
+
+/* what each transition looks like while a word is sung */
+.lrc-lines[data-style="pop"] .lrc-line.on .w {
+  transform-origin: 50% 90%;
+}
+.lrc-lines[data-style="pop"] .lrc-line.on .w.now {
+  scale: 1.2;
+}
+.lrc-lines[data-style="type"] .lrc-line.on .w {
+  background: linear-gradient(90deg, var(--lrc-text) var(--wp, 0%), transparent var(--wp, 0%));
+  -webkit-background-clip: text;
+  background-clip: text;
+  transform: none;
+}
+.lrc-lines[data-style="type"] .lrc-line.on .w.now {
+  filter: none;
+}
+.lrc-lines[data-style="type"] .lrc-line.on .w.now::after {
+  content: "";
+  position: absolute;
+  top: 0.14em;
+  bottom: 0.1em;
+  left: min(var(--wp, 0%), 100%);
+  width: 0.07em;
+  background: var(--tone, hsl(var(--primary)));
+  animation: lrc-blink 0.45s steps(1) infinite;
+}
+.lrc-lines[data-style="spot"] .lrc-line.on .w {
+  background: none;
+  -webkit-text-fill-color: currentColor;
+  color: var(--lrc-dim);
+  transform: none;
+}
+.lrc-lines[data-style="spot"] .lrc-line.on .w.sung {
+  color: var(--lrc-muted);
+}
+.lrc-lines[data-style="spot"] .lrc-line.on .w.now {
+  color: var(--lrc-text);
+  scale: 1.14;
+  filter: drop-shadow(0 0 calc(0.3em + var(--high, 0) * 0.8em) var(--tone, var(--lrc-text)));
+}
+.lrc-lines[data-style="wave"] .lrc-line.on .w {
+  animation: lrc-wave 1.4s ease-in-out infinite;
+  animation-delay: calc(var(--k, 0) * -0.14s);
+}
+.lrc-lines[data-style="neon"] .lrc-line.on .w {
+  background: none;
+  -webkit-text-fill-color: transparent;
+  -webkit-text-stroke: 1px var(--lrc-unsung);
+  transform: none;
+}
+.lrc-lines[data-style="neon"] .lrc-line.on .w.sung,
+.lrc-lines[data-style="neon"] .lrc-line.on .w.now {
+  -webkit-text-fill-color: var(--lrc-text);
+  -webkit-text-stroke: 0;
+  filter: none;
+  text-shadow:
+    0 0 0.18em var(--tone, hsl(var(--primary))),
+    0 0 calc(0.4em + var(--bass, 0) * 0.8em) var(--tone, hsl(var(--primary))),
+    0 0 1.2em var(--tone, hsl(var(--primary)));
+}
+.lrc-lines[data-style="neon"] .lrc-line.on .w.now {
+  animation: lrc-flick 0.5s linear infinite;
+}
+.lrc-lines[data-style="glitch"] .lrc-line.on .w.now {
+  filter: drop-shadow(0.07em 0 0 var(--lrc-lo, #ff5c7a))
+    drop-shadow(-0.07em 0 0 var(--lrc-hi, #58e6cf));
+  animation: lrc-jit 0.24s steps(1) infinite;
+}
+.lrc-lines[data-style="flip"] .lrc-line .tx {
+  perspective: 700px;
+}
+.lrc-lines[data-style="flip"] .lrc-line.on .w {
+  transform-origin: 50% 100%;
+}
+.lrc-lines[data-style="zoom"] .lrc-line.on .w.now {
+  scale: 1.08;
+}
+.lrc-lines[data-style="eq"] .lrc-line.on .w {
+  background: none;
+  -webkit-text-fill-color: var(--wc, var(--lrc-text));
+  opacity: 0.5;
+  transform-origin: 50% 100%;
+  transform: translateY(calc(var(--fx, 0) * -0.55em)) scaleY(calc(1 + var(--fx, 0) * 0.9));
+}
+.lrc-lines[data-style="eq"] .lrc-line.on .w.now,
+.lrc-lines[data-style="eq"] .lrc-line.on .w.sung {
+  opacity: 1;
+}
+.lrc-lines[data-style="eq"] .lrc-line.on .tx {
+  line-height: 1.5;
+}
+@keyframes lrc-blink {
+  50% {
+    opacity: 0;
+  }
+}
+@keyframes lrc-wave {
+  0%,
+  100% {
+    transform: translateY(calc(0.05em + var(--bass, 0) * 0.3em));
+  }
+  50% {
+    transform: translateY(calc(-0.05em - var(--bass, 0) * 0.3em));
+  }
+}
+@keyframes lrc-flick {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  42% {
+    opacity: 0.55;
+  }
+  48% {
+    opacity: 1;
+  }
+  72% {
+    opacity: 0.8;
+  }
+}
+@keyframes lrc-jit {
+  0% {
+    translate: 0 0;
+  }
+  33% {
+    translate: calc(0.02em + var(--high, 0) * 0.12em) -0.03em;
+  }
+  66% {
+    translate: calc(-0.02em - var(--high, 0) * 0.1em) 0.03em;
+  }
+}
+
+/* a music stretch: three dots that fill as it passes */
+.lrc-dots {
+  display: inline-flex;
+  gap: 0.4em;
+  align-items: center;
+  height: 1.18em;
+}
+.lrc-dots i {
+  width: 0.34em;
+  height: 0.34em;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.3;
+}
+.lrc-line.on .lrc-dots {
+  color: var(--lrc-text);
+  scale: calc(1 + var(--beat, 0) * 0.25);
+}
+.lrc-line.on .lrc-dots i:nth-child(1) {
+  opacity: calc(0.25 + clamp(0, var(--p, 0) * 3, 1) * 0.75);
+}
+.lrc-line.on .lrc-dots i:nth-child(2) {
+  opacity: calc(0.25 + clamp(0, var(--p, 0) * 3 - 1, 1) * 0.75);
+}
+.lrc-line.on .lrc-dots i:nth-child(3) {
+  opacity: calc(0.25 + clamp(0, var(--p, 0) * 3 - 2, 1) * 0.75);
+}
+
+/* not the playing song, or lines without times: a plain sheet that scrolls */
+.lrc-lines.plain {
+  overflow-y: auto;
+  padding: 16px 0;
+  -webkit-mask-image: none;
+  mask-image: none;
+  scrollbar-width: thin;
+}
+.lrc-lines.plain .lrc-line {
+  color: var(--lrc-text);
+  scale: 1;
+  opacity: 1;
+  filter: none;
+  translate: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .lrc-line {
+    transition-duration: 0.01s;
+  }
+}

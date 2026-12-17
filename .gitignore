@@ -1,0 +1,13 @@
+# audio, results, caches, and models are runtime data, not source
+tmp/
+align/out/
+align/out-id/
+align/songs/
+align/.venv/
+*.egg-info/
+__pycache__/
+*.zip
+app/node_modules/
+app/dist/
+store/
+exports/

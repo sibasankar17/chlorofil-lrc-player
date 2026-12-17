@@ -1,0 +1,20 @@
+node_modules
+dist
+*.local
+*.tsbuildinfo
+
+# Scratch files, probe scripts and saved output
+tmp/
+
+# Browser suite output (logs, screenshots) and Playwright artifacts
+e2e/out/
+test-results/
+playwright-report/
+
+# Environment
+.env
+.env.*
+!.env.example
+
+.DS_Store
+*.log

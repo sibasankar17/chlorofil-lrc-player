@@ -1,0 +1,24 @@
+<!doctype html>
+<html
+  lang="en"
+  class="dark h-full [color-scheme:light] [&.dark]:[color-scheme:dark] accent-primary"
+>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LRC Cards</title>
+    <link rel="icon" href="/lrc/icon.svg" type="image/svg+xml" />
+    <meta name="theme-color" content="#09090b" />
+    <script>
+      try {
+        if (JSON.parse(localStorage.getItem("lrc-cards:workspace")).ui.theme === "light") {
+          document.documentElement.classList.remove("dark");
+        }
+      } catch {}
+    </script>
+  </head>
+  <body class="h-full bg-background font-sans text-foreground">
+    <div id="root" class="h-full"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

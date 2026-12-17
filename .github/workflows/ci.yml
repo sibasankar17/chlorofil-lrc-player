@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  app:
+    name: App lint, build, migrate, and e2e
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm install
+      - run: npm run check
+      - run: npm run test:migrate
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+
+  align:
+    name: Align (raag) unit tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: align
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          python -m pip install --upgrade pip
+          pip install --extra-index-url https://download.pytorch.org/whl/cpu \
+            numpy soundfile librosa av torch torchaudio
+          pip install --no-deps -e .
+      - run: python -m unittest discover -s tests

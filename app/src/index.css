@@ -1,0 +1,64 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * The app's theme on the ChloroFilOS tokens (HSL triplets, as `@chlorofil-os/react/theme.css`
+ * defines them): a near-black stage with one bright green accent and rounder corners.
+ */
+:root {
+  --background: 140 12% 97%;
+  --foreground: 160 20% 8%;
+  --card: 0 0% 100%;
+  --card-foreground: 160 20% 8%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 160 20% 8%;
+  --primary: 152 82% 30%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 140 12% 93%;
+  --secondary-foreground: 160 20% 8%;
+  --muted: 140 12% 93%;
+  --muted-foreground: 160 6% 40%;
+  --accent: 140 12% 93%;
+  --accent-foreground: 160 20% 8%;
+  --border: 140 10% 87%;
+  --input: 140 8% 78%;
+  --ring: 152 82% 30%;
+  --radius: 1rem;
+  --chlorofil-desktop: 140 12% 94%;
+}
+
+.dark {
+  --background: 240 10% 4%;
+  --foreground: 0 0% 96%;
+  --card: 240 7% 9%;
+  --card-foreground: 0 0% 96%;
+  --popover: 240 7% 11%;
+  --popover-foreground: 0 0% 96%;
+  --primary: 152 76% 50%;
+  --primary-foreground: 160 60% 5%;
+  --secondary: 240 6% 15%;
+  --secondary-foreground: 0 0% 96%;
+  --muted: 240 6% 15%;
+  --muted-foreground: 240 5% 64%;
+  --accent: 240 6% 17%;
+  --accent-foreground: 0 0% 96%;
+  --border: 240 6% 15%;
+  --input: 240 5% 26%;
+  --ring: 152 76% 50%;
+  --chlorofil-desktop: 240 12% 3%;
+}
+
+/*
+ * OLED stage (phones): true black so the dark pixels are off, a softer foreground and quieter
+ * rules so the bright ones run cooler. Always used together with `.dark`.
+ */
+.oled {
+  --background: 0 0% 0%;
+  --card: 0 0% 0%;
+  --foreground: 0 0% 86%;
+  --card-foreground: 0 0% 86%;
+  --muted: 0 0% 8%;
+  --muted-foreground: 0 0% 52%;
+  --border: 0 0% 9%;
+}
