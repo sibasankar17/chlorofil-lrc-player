@@ -12,19 +12,10 @@
 import { createServer } from "node:http";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-
-const args = process.argv.slice(2);
-const option = (name, fallback) => {
-  const at = args.indexOf(`--${name}`);
-  return at >= 0 && args[at + 1] !== undefined ? args[at + 1] : fallback;
-};
-
-const STORE = option("store");
-const HOST = option("host", "127.0.0.1");
-const PORT = Number(option("port", "4011"));
-const ADOPT = option("adopt", "");
+import { pathToFileURL } from "node:url";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const CARD_ID_RE =
   /^(root|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 const ORDER_KEY_RE = /^[0-9A-Za-z]*[1-9A-Za-z]$/;
@@ -37,15 +28,6 @@ const MAX_PULL_LIMIT = 1000;
 const MAX_LOG_EVENTS = 50_000;
 const SAVE_DEBOUNCE_MS = 150;
 const HEARTBEAT_MS = 20_000;
-
-if (!STORE) {
-  console.error(
-    "usage: lrc-backend.mjs --store <dir> [--port 4011] [--host 127.0.0.1] [--adopt <file>=<uuid>]",
-  );
-  process.exit(2);
-}
-
-mkdirSync(STORE, { recursive: true });
 
 const CAPABILITIES = {
   levels: ["L0", "L1", "L2", "L3"],
@@ -72,9 +54,6 @@ const CAPABILITIES = {
   },
   server: { name: "lrc-backend" },
 };
-
-const workspaces = new Map();
-const pendingSaves = new Map();
 
 /** Encodes a non-negative integer into a valid ASCII-sortable ChloroFilOS orderKey. */
 function makeOrderKey(index) {
@@ -119,117 +98,202 @@ function createWorkspaceState(id) {
   };
 }
 
-function nextRev(ws) {
-  ws.revSeq += 1;
-  return `r${String(ws.revSeq)}`;
-}
+export function createLrcBackend({ store: STORE, adopt: ADOPT = "" }) {
+  mkdirSync(STORE, { recursive: true });
+  const workspaces = new Map();
+  const pendingSaves = new Map();
 
-function nextCheckpoint(ws) {
-  ws.seq += 1;
-  return `c${String(ws.seq)}`;
-}
-
-function checkpointSeq(checkpoint) {
-  if (typeof checkpoint !== "string" || !/^c\d+$/.test(checkpoint)) return null;
-  return Number(checkpoint.slice(1));
-}
-
-function parseTreeIntoCards(ws, tree, now) {
-  if (!isPlainObject(tree) || tree.id !== "root") {
-    return { problem: "urn:chlorofil:problem:validation-failed", status: 400, title: "Root card must have id 'root'" };
+  function nextRev(ws) {
+    ws.revSeq += 1;
+    return `r${String(ws.revSeq)}`;
   }
-  const seen = new Set();
-  const nextCards = new Map();
 
-  const walk = (node, parentId, orderKey) => {
-    if (!isPlainObject(node)) {
-      return { problem: "urn:chlorofil:problem:validation-failed", status: 400, title: "Card node must be an object" };
+  function nextCheckpoint(ws) {
+    ws.seq += 1;
+    return `c${String(ws.seq)}`;
+  }
+
+  function parseTreeIntoCards(ws, tree, now) {
+    if (!isPlainObject(tree) || tree.id !== "root") {
+      return { problem: "urn:chlorofil:problem:validation-failed", status: 400, title: "Root card must have id 'root'" };
     }
-    const { id, type, title } = node;
-    if (typeof id !== "string" || !CARD_ID_RE.test(id)) {
-      return { problem: "urn:chlorofil:problem:validation-failed", status: 400, title: `Invalid card id: ${String(id)}` };
-    }
-    if (seen.has(id)) {
-      return { problem: "urn:chlorofil:problem:id-conflict", status: 409, title: `Duplicate card id: ${id}` };
-    }
-    seen.add(id);
-    if (typeof type !== "string" || !type || typeof title !== "string") {
-      return { problem: "urn:chlorofil:problem:validation-failed", status: 400, title: `Card ${id} requires type and title` };
-    }
-    const children = Array.isArray(node.children) ? node.children : [];
-    const record = {
-      id,
-      parentId,
-      orderKey,
-      type,
-      title: title.slice(0, 200),
-      autoTitle: typeof node.autoTitle === "boolean" ? node.autoTitle : false,
-      data: "data" in node ? node.data : {},
-      capabilities: isPlainObject(node.capabilities) ? node.capabilities : {},
-      ...(isPlainObject(node.tile) ? { tile: node.tile } : {}),
-      ...(isPlainObject(node.binned) ? { binned: node.binned } : {}),
-      createdAt: typeof node.createdAt === "string" ? node.createdAt : now,
-      ...(typeof node.createdBy === "string" ? { createdBy: node.createdBy } : {}),
-      updatedAt: typeof node.updatedAt === "string" ? node.updatedAt : now,
-      ...(typeof node.updatedBy === "string" ? { updatedBy: node.updatedBy } : {}),
-      rev: nextRev(ws),
+    const seen = new Set();
+    const nextCards = new Map();
+
+    const walk = (node, parentId, orderKey) => {
+      if (!isPlainObject(node)) {
+        return { problem: "urn:chlorofil:problem:validation-failed", status: 400, title: "Card node must be an object" };
+      }
+      const { id, type, title } = node;
+      if (typeof id !== "string" || !CARD_ID_RE.test(id)) {
+        return { problem: "urn:chlorofil:problem:validation-failed", status: 400, title: `Invalid card id: ${String(id)}` };
+      }
+      if (seen.has(id)) {
+        return { problem: "urn:chlorofil:problem:id-conflict", status: 409, title: `Duplicate card id: ${id}` };
+      }
+      seen.add(id);
+      if (typeof type !== "string" || !type || typeof title !== "string") {
+        return { problem: "urn:chlorofil:problem:validation-failed", status: 400, title: `Card ${id} requires type and title` };
+      }
+      const children = Array.isArray(node.children) ? node.children : [];
+      const record = {
+        id,
+        parentId,
+        orderKey,
+        type,
+        title: title.slice(0, 200),
+        autoTitle: typeof node.autoTitle === "boolean" ? node.autoTitle : false,
+        data: "data" in node ? node.data : {},
+        capabilities: isPlainObject(node.capabilities) ? node.capabilities : {},
+        ...(isPlainObject(node.tile) ? { tile: node.tile } : {}),
+        ...(isPlainObject(node.binned) ? { binned: node.binned } : {}),
+        createdAt: typeof node.createdAt === "string" ? node.createdAt : now,
+        ...(typeof node.createdBy === "string" ? { createdBy: node.createdBy } : {}),
+        updatedAt: typeof node.updatedAt === "string" ? node.updatedAt : now,
+        ...(typeof node.updatedBy === "string" ? { updatedBy: node.updatedBy } : {}),
+        rev: nextRev(ws),
+      };
+      nextCards.set(id, record);
+      for (let i = 0; i < children.length; i++) {
+        const err = walk(children[i], id, makeOrderKey(i));
+        if (err) return err;
+      }
+      return null;
     };
-    nextCards.set(id, record);
-    for (let i = 0; i < children.length; i++) {
-      const err = walk(children[i], id, makeOrderKey(i));
-      if (err) return err;
-    }
-    return null;
-  };
 
-  const err = walk(tree, null, "1");
-  if (err) return err;
-  return { cards: nextCards };
-}
-
-function buildTreeFromCards(ws) {
-  const byParent = new Map();
-  for (const record of ws.cards.values()) {
-    if (record.deleted) continue;
-    const key = record.parentId ?? "";
-    let list = byParent.get(key);
-    if (!list) {
-      list = [];
-      byParent.set(key, list);
-    }
-    list.push(record);
+    const err = walk(tree, null, "1");
+    if (err) return err;
+    return { cards: nextCards };
   }
-  for (const list of byParent.values()) list.sort(compareCards);
 
-  const root = ws.cards.get("root");
-  if (!root || root.deleted) return null;
+  function replaceWorkspaceFromTree(ws, tree, ui, reason) {
+    const now = nowIso();
+    const parsed = parseTreeIntoCards(ws, tree, now);
+    if (parsed.problem) return parsed;
 
-  const nodeOf = (record) => ({
-    id: record.id,
-    title: record.title,
-    autoTitle: record.autoTitle,
-    type: record.type,
-    data: record.data,
-    capabilities: record.capabilities,
-    ...(record.tile ? { tile: record.tile } : {}),
-    ...(record.binned ? { binned: record.binned } : {}),
-    createdAt: record.createdAt,
-    ...(record.createdBy ? { createdBy: record.createdBy } : {}),
-    updatedAt: record.updatedAt,
-    ...(record.updatedBy ? { updatedBy: record.updatedBy } : {}),
-    children: (byParent.get(record.id) ?? []).map(nodeOf),
-  });
-  return nodeOf(root);
-}
+    const tombstones = [];
+    for (const [id, prev] of ws.cards) {
+      if (!prev.deleted && !parsed.cards.has(id)) {
+        tombstones.push({ id, deleted: true, rev: nextRev(ws), updatedAt: now });
+      }
+    }
+    ws.cards = parsed.cards;
+    for (const tomb of tombstones) ws.cards.set(tomb.id, tomb);
+    if (isPlainObject(ui)) ws.ui = ui;
 
-function buildDocument(ws) {
-  const tree = buildTreeFromCards(ws);
-  return tree ? { tree, ui: ws.ui ?? {} } : null;
-}
+    // Assign monotonically increasing cardSeqs so initial paginated pulls work cleanly.
+    ws.cardSeq.clear();
+    for (const record of ws.cards.values()) {
+      ws.seq += 1;
+      ws.cardSeq.set(record.id, ws.seq);
+    }
+    ws.log = [];
+    ws.minSeq = ws.seq;
+    ws.mutations.clear();
+    ws.docRev = nextRev(ws);
+    ws.updatedAt = now;
 
-function workspaceFile(id) {
-  return join(STORE, `${id}.json`);
-}
+    if (reason && ws.subscribers.size > 0) {
+      const checkpoint = nextCheckpoint(ws);
+      const event = {
+        specversion: "1.0",
+        id: checkpoint,
+        source: `/workspaces/${ws.id}`,
+        type: "workspace.reset",
+        time: now,
+        datacontenttype: "application/json",
+        data: { reason, rev: ws.docRev },
+      };
+      const frame = `id: ${checkpoint}\nevent: workspace.reset\ndata: ${JSON.stringify(event)}\n\n`;
+      for (const res of ws.subscribers) {
+        try {
+          res.write(frame);
+        } catch {
+          ws.subscribers.delete(res);
+        }
+      }
+    }
+    return { rev: ws.docRev };
+  }
+
+  function recordEvent(ws, type, record, subject = record?.id) {
+    const checkpoint = nextCheckpoint(ws);
+    if (record) ws.cardSeq.set(record.id, ws.seq);
+    const event = {
+      specversion: "1.0",
+      id: checkpoint,
+      source: `/workspaces/${ws.id}`,
+      type,
+      ...(subject ? { subject } : {}),
+      time: nowIso(),
+      datacontenttype: "application/json",
+      data: record,
+    };
+    ws.log.push({ seq: ws.seq, checkpoint, type, event });
+    if (ws.log.length > MAX_LOG_EVENTS) {
+      const drop = ws.log.length - MAX_LOG_EVENTS;
+      ws.log.splice(0, drop);
+      ws.minSeq = ws.log[0].seq - 1;
+    }
+    const frame = `id: ${checkpoint}\nevent: ${type}\ndata: ${JSON.stringify(event)}\n\n`;
+    for (const res of ws.subscribers) {
+      try {
+        res.write(frame);
+      } catch {
+        ws.subscribers.delete(res);
+      }
+    }
+    return checkpoint;
+  }
+
+  function checkpointSeq(checkpoint) {
+    if (typeof checkpoint !== "string" || !/^c\d+$/.test(checkpoint)) return null;
+    return Number(checkpoint.slice(1));
+  }
+
+  function buildTreeFromCards(ws) {
+    const byParent = new Map();
+    for (const record of ws.cards.values()) {
+      if (record.deleted) continue;
+      const key = record.parentId ?? "";
+      let list = byParent.get(key);
+      if (!list) {
+        list = [];
+        byParent.set(key, list);
+      }
+      list.push(record);
+    }
+    for (const list of byParent.values()) list.sort(compareCards);
+
+    const root = ws.cards.get("root");
+    if (!root || root.deleted) return null;
+
+    const nodeOf = (record) => ({
+      id: record.id,
+      title: record.title,
+      autoTitle: record.autoTitle,
+      type: record.type,
+      data: record.data,
+      capabilities: record.capabilities,
+      ...(record.tile ? { tile: record.tile } : {}),
+      ...(record.binned ? { binned: record.binned } : {}),
+      createdAt: record.createdAt,
+      ...(record.createdBy ? { createdBy: record.createdBy } : {}),
+      updatedAt: record.updatedAt,
+      ...(record.updatedBy ? { updatedBy: record.updatedBy } : {}),
+      children: (byParent.get(record.id) ?? []).map(nodeOf),
+    });
+    return nodeOf(root);
+  }
+
+  function buildDocument(ws) {
+    const tree = buildTreeFromCards(ws);
+    return tree ? { tree, ui: ws.ui ?? {} } : null;
+  }
+
+  function workspaceFile(id) {
+    return join(STORE, `${id}.json`);
+  }
 
 function saveWorkspaceNow(id) {
   const timer = pendingSaves.get(id);
@@ -270,85 +334,6 @@ function flushAllSaves() {
   }
 }
 
-function recordEvent(ws, type, record, subject = record?.id) {
-  const checkpoint = nextCheckpoint(ws);
-  if (record) ws.cardSeq.set(record.id, ws.seq);
-  const event = {
-    specversion: "1.0",
-    id: checkpoint,
-    source: `/workspaces/${ws.id}`,
-    type,
-    ...(subject ? { subject } : {}),
-    time: nowIso(),
-    datacontenttype: "application/json",
-    data: record,
-  };
-  ws.log.push({ seq: ws.seq, checkpoint, type, event });
-  if (ws.log.length > MAX_LOG_EVENTS) {
-    const drop = ws.log.length - MAX_LOG_EVENTS;
-    ws.log.splice(0, drop);
-    ws.minSeq = ws.log[0].seq - 1;
-  }
-  const frame = `id: ${checkpoint}\nevent: ${type}\ndata: ${JSON.stringify(event)}\n\n`;
-  for (const res of ws.subscribers) {
-    try {
-      res.write(frame);
-    } catch {
-      ws.subscribers.delete(res);
-    }
-  }
-  return checkpoint;
-}
-
-function replaceWorkspaceFromTree(ws, tree, ui, reason) {
-  const now = nowIso();
-  const parsed = parseTreeIntoCards(ws, tree, now);
-  if (parsed.problem) return parsed;
-
-  const tombstones = [];
-  for (const [id, prev] of ws.cards) {
-    if (!prev.deleted && !parsed.cards.has(id)) {
-      tombstones.push({ id, deleted: true, rev: nextRev(ws), updatedAt: now });
-    }
-  }
-  ws.cards = parsed.cards;
-  for (const tomb of tombstones) ws.cards.set(tomb.id, tomb);
-  if (isPlainObject(ui)) ws.ui = ui;
-
-  // Assign monotonically increasing cardSeqs so initial paginated pulls work cleanly.
-  ws.cardSeq.clear();
-  for (const record of ws.cards.values()) {
-    ws.seq += 1;
-    ws.cardSeq.set(record.id, ws.seq);
-  }
-  ws.log = [];
-  ws.minSeq = ws.seq;
-  ws.mutations.clear();
-  ws.docRev = nextRev(ws);
-  ws.updatedAt = now;
-
-  if (reason && ws.subscribers.size > 0) {
-    const checkpoint = nextCheckpoint(ws);
-    const event = {
-      specversion: "1.0",
-      id: checkpoint,
-      source: `/workspaces/${ws.id}`,
-      type: "workspace.reset",
-      time: now,
-      datacontenttype: "application/json",
-      data: { reason, rev: ws.docRev },
-    };
-    const frame = `id: ${checkpoint}\nevent: workspace.reset\ndata: ${JSON.stringify(event)}\n\n`;
-    for (const res of ws.subscribers) {
-      try {
-        res.write(frame);
-      } catch {
-        ws.subscribers.delete(res);
-      }
-    }
-  }
-  return { rev: ws.docRev };
-}
 
 function loadSavedWorkspace(id, filePath) {
   const raw = JSON.parse(readFileSync(filePath, "utf8"));
@@ -1187,53 +1172,96 @@ function handleSyncStream(req, res, wsId, url) {
   });
 }
 
-const server = createServer(async (req, res) => {
-  try {
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    const path = url.pathname.replace(/\/+$/, "") || "/";
+  async function handleRequest(req, res, pathnameOverride) {
+    try {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      const rawPath = pathnameOverride ?? url.pathname;
+      const path = rawPath.replace(/\/+$/, "") || "/";
 
-    if (path === "/capabilities") return handleCapabilities(req, res);
-    if (path === "/workspaces") return await handleWorkspacesRoot(req, res);
+      if (path === "/capabilities") return handleCapabilities(req, res);
+      if (path === "/workspaces") return await handleWorkspacesRoot(req, res);
 
-    const wsMatch = /^\/workspaces\/([^/]+)(?:\/(.*))?$/.exec(path);
-    if (wsMatch) {
-      const wsId = decodeURIComponent(wsMatch[1]);
-      const rest = wsMatch[2] ?? "";
-      if (rest === "") return handleWorkspaceItem(req, res, wsId);
-      if (rest === "document") return await handleDocument(req, res, wsId);
-      if (rest === "export") return handleExport(req, res, wsId);
-      if (rest === "import") return await handleImport(req, res, wsId);
-      if (rest === "schemas") return handleSchemas(req, res, wsId);
-      if (rest === "cards") return await handleCardsRoot(req, res, wsId);
-      if (rest === "sync/pull") return handleSyncPull(req, res, wsId, url);
-      if (rest === "sync/push") return await handleSyncPush(req, res, wsId);
-      if (rest === "sync/stream") return handleSyncStream(req, res, wsId, url);
+      const wsMatch = /^\/workspaces\/([^/]+)(?:\/(.*))?$/.exec(path);
+      if (wsMatch) {
+        const wsId = decodeURIComponent(wsMatch[1]);
+        const rest = wsMatch[2] ?? "";
+        if (rest === "") return handleWorkspaceItem(req, res, wsId);
+        if (rest === "document") return await handleDocument(req, res, wsId);
+        if (rest === "export") return handleExport(req, res, wsId);
+        if (rest === "import") return await handleImport(req, res, wsId);
+        if (rest === "schemas") return handleSchemas(req, res, wsId);
+        if (rest === "cards") return await handleCardsRoot(req, res, wsId);
+        if (rest === "sync/pull") return handleSyncPull(req, res, wsId, url);
+        if (rest === "sync/push") return await handleSyncPush(req, res, wsId);
+        if (rest === "sync/stream") return handleSyncStream(req, res, wsId, url);
 
-      const moveMatch = /^cards\/([^/]+)\/move$/.exec(rest);
-      if (moveMatch) return await handleCardMove(req, res, wsId, decodeURIComponent(moveMatch[1]));
+        const moveMatch = /^cards\/([^/]+)\/move$/.exec(rest);
+        if (moveMatch) return await handleCardMove(req, res, wsId, decodeURIComponent(moveMatch[1]));
 
-      const cardMatch = /^cards\/([^/]+)$/.exec(rest);
-      if (cardMatch) return await handleCardItem(req, res, wsId, decodeURIComponent(cardMatch[1]), url);
+        const cardMatch = /^cards\/([^/]+)$/.exec(rest);
+        if (cardMatch) return await handleCardItem(req, res, wsId, decodeURIComponent(cardMatch[1]), url);
+      }
+
+      return sendProblem(res, 404, "urn:chlorofil:problem:not-found", "Not found");
+    } catch (err) {
+      if (err && typeof err.status === "number" && typeof err.type === "string") {
+        return sendProblem(res, err.status, err.type, err.title ?? "Request failed");
+      }
+      console.error("lrc-backend error:", err);
+      return sendProblem(res, 500, "urn:chlorofil:problem:server-error", "Internal server error");
     }
-
-    return sendProblem(res, 404, "urn:chlorofil:problem:not-found", "Not found");
-  } catch (err) {
-    if (err && typeof err.status === "number" && typeof err.type === "string") {
-      return sendProblem(res, err.status, err.type, err.title ?? "Request failed");
-    }
-    console.error("lrc-backend error:", err);
-    return sendProblem(res, 500, "urn:chlorofil:problem:server-error", "Internal server error");
   }
-});
 
-server.listen(PORT, HOST, () => {
-  console.log(`listening http://${HOST}:${String(PORT)}`);
-});
+  return {
+    handleRequest,
+    flushAllSaves,
+    close() {
+      flushAllSaves();
+      for (const ws of workspaces.values()) {
+        for (const sub of ws.subscribers) {
+          try {
+            sub.end();
+          } catch {
+            /* ignore */
+          }
+        }
+        ws.subscribers.clear();
+      }
+    },
+  };
+}
 
-for (const signal of ["SIGTERM", "SIGINT"]) {
-  process.on(signal, () => {
-    flushAllSaves();
-    server.close(() => process.exit(0));
-    setTimeout(() => process.exit(0), 500).unref();
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const args = process.argv.slice(2);
+  const option = (name, fallback) => {
+    const at = args.indexOf(`--${name}`);
+    return at >= 0 && args[at + 1] !== undefined ? args[at + 1] : fallback;
+  };
+
+  const STORE = option("store");
+  const HOST = option("host", "127.0.0.1");
+  const PORT = Number(option("port", "4011"));
+  const ADOPT = option("adopt", "");
+
+  if (!STORE) {
+    console.error(
+      "usage: lrc-backend.mjs --store <dir> [--port 4011] [--host 127.0.0.1] [--adopt <file>=<uuid>]",
+    );
+    process.exit(2);
+  }
+
+  const backend = createLrcBackend({ store: STORE, adopt: ADOPT });
+  const server = createServer((req, res) => backend.handleRequest(req, res));
+
+  server.listen(PORT, HOST, () => {
+    console.log(`listening http://${HOST}:${String(PORT)}`);
   });
+
+  for (const signal of ["SIGTERM", "SIGINT"]) {
+    process.on(signal, () => {
+      backend.close();
+      server.close(() => process.exit(0));
+      setTimeout(() => process.exit(0), 500).unref();
+    });
+  }
 }

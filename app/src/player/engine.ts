@@ -42,6 +42,17 @@ import {
 } from "./features";
 import { INSTRUMENTS, instruments } from "./instruments";
 import {
+  isLocalSongId,
+  peekLocalAudioUrl,
+  resolveLocalAudioUrl,
+  subscribeLocalAudio,
+} from "./localAudio";
+import {
+  peekLocalStemUrl,
+  resolveLocalStemUrl,
+  subscribeLocalStems,
+} from "./localDsp";
+import {
   getRemotePlayhead,
   interpolatedPlayhead,
   setRemotePlayhead,
@@ -420,9 +431,18 @@ function follow(store: WorkspaceStore, tools: CommandRegistry): void {
         const nextNode = selectNode(store.getState().tree, nextItem.song);
         const nextSongId = nextNode && isSongData(nextNode.data) ? nextNode.data.songId : null;
         if (nextSongId && nextSongId !== songId) {
-          const nextUrl = streamUrl(nextSongId);
-          if (preloader.src !== nextUrl) {
-            preloader.src = nextUrl;
+          if (isLocalSongId(nextSongId)) {
+            const cachedNext = peekLocalAudioUrl(nextSongId);
+            if (cachedNext && preloader.src !== cachedNext) {
+              preloader.src = cachedNext;
+            } else if (!cachedNext) {
+              void resolveLocalAudioUrl(nextSongId);
+            }
+          } else {
+            const nextUrl = streamUrl(nextSongId);
+            if (preloader.src !== nextUrl) {
+              preloader.src = nextUrl;
+            }
           }
         }
       }
@@ -431,27 +451,76 @@ function follow(store: WorkspaceStore, tools: CommandRegistry): void {
     const wanted = songId === null ? null : `${songId}\n${source}`;
     if (wanted !== loaded) {
       const sameSong = songId !== null && songId === loadedSongId;
-      const position = sameSong
-        ? audio.currentTime
-        : resume?.songId === songId
-          ? resume.position
-          : 0;
-      resume = null;
+      const isLocal = songId !== null && isLocalSongId(songId);
+      const isStem = source === "music" || source === "vocals";
+      const localUrl =
+        songId !== null && isLocal
+          ? isStem
+            ? peekLocalStemUrl(songId, source)
+            : peekLocalAudioUrl(songId)
+          : null;
+      const resolvingLocal = songId !== null && isLocal && localUrl === null;
+      const position =
+        sameSong && !resolvingLocal
+          ? audio.currentTime
+          : resume?.songId === songId
+            ? resume.position
+            : 0;
+      if (!resolvingLocal) resume = null;
       loaded = wanted;
       loadedSongId = songId;
       if (!sameSong) scrobbled = false;
-      const src =
-        songId === null
-          ? ""
-          : source === "mix"
-            ? streamUrl(songId)
-            : stemUrl(songId, source === "music" ? "no_vocals" : "vocals");
+      let src = "";
+      if (songId !== null) {
+        if (isLocal) {
+          if (localUrl) {
+            src = localUrl;
+          } else if (isStem) {
+            void resolveLocalStemUrl(songId, source).then((resolved) => {
+              if (loaded !== wanted) return;
+              if (resolved) {
+                loaded = null;
+                apply();
+              } else {
+                // Fallback to mix if separated stem is missing from browser storage
+                void resolveLocalAudioUrl(songId).then((mixUrl) => {
+                  if (loaded !== wanted || !mixUrl) return;
+                  audio.src = mixUrl;
+                  if (position > 0) {
+                    const seekFn = () => {
+                      if (restoreSeek === seekFn) restoreSeek = null;
+                      audio.currentTime = position;
+                    };
+                    restoreSeek = seekFn;
+                    audio.addEventListener("loadedmetadata", seekFn, { once: true });
+                  }
+                });
+              }
+            });
+          } else {
+            void resolveLocalAudioUrl(songId).then((resolved) => {
+              if (loaded !== wanted) return;
+              if (resolved) {
+                loaded = null;
+                apply();
+              } else if (mine() && loadedOf(store.getState())?.data.playing) {
+                act("pause");
+              }
+            });
+          }
+        } else {
+          src =
+            source === "mix"
+              ? streamUrl(songId)
+              : stemUrl(songId, source === "music" ? "no_vocals" : "vocals");
+        }
+      }
       // A seek queued for an earlier source must not land on this one (stem switch, then Next).
       if (restoreSeek) audio.removeEventListener("loadedmetadata", restoreSeek);
       restoreSeek = null;
       if (src) audio.src = src;
       else audio.removeAttribute("src");
-      if (position > 0) {
+      if (position > 0 && src) {
         const seek = () => {
           if (restoreSeek === seek) restoreSeek = null;
           audio.currentTime = position;
@@ -532,10 +601,12 @@ function follow(store: WorkspaceStore, tools: CommandRegistry): void {
         seek(loop.a);
       }
     }
-    if (scrobbled || !loaded || !audio.duration) return;
+    if (scrobbled || !loaded || !audio.duration || !loadedSongId || isLocalSongId(loadedSongId)) {
+      return;
+    }
     if (audio.currentTime > Math.min(240, audio.duration / 2)) {
       scrobbled = true;
-      void scrobble(loadedSongId ?? "", true).catch(() => undefined);
+      void scrobble(loadedSongId, true).catch(() => undefined);
     }
   });
   // Playing along (together mode): once a second this page steers its audio to the leader's
@@ -661,6 +732,67 @@ function follow(store: WorkspaceStore, tools: CommandRegistry): void {
     subscribeSession(() => {
       loaded = null;
       apply();
+    });
+    subscribeLocalAudio((changedSongId) => {
+      if (changedSongId === null || changedSongId === loadedSongId) {
+        loaded = null;
+        apply();
+      }
+    });
+    subscribeLocalStems((changedSongId) => {
+      if (changedSongId === null || changedSongId === loadedSongId) {
+        loaded = null;
+        apply();
+      }
+    });
+    // Global keyboard playback shortcuts (safely ignored inside text inputs / editable fields).
+    let unmutedVolume = 1;
+    window.addEventListener("keydown", (event) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const now = loadedOf(store.getState());
+      const player = findPlayer(store.getState().tree);
+      if (!now || !player) return;
+
+      if (event.code === "Space" && !syncHeld()) {
+        if (target?.tagName === "BUTTON" || target?.tagName === "A") return;
+        event.preventDefault();
+        act(now.data.playing ? "pause" : "resume");
+      } else if (event.key === "m" || event.key === "M") {
+        event.preventDefault();
+        const cur = now.data.volume;
+        if (cur > 0.001) {
+          unmutedVolume = cur;
+          void tools.callTool("card.player.setVolume", { cardId: player.id, value: 0 }, "ui");
+        } else {
+          void tools.callTool(
+            "card.player.setVolume",
+            { cardId: player.id, value: unmutedVolume > 0.05 ? unmutedVolume : 0.8 },
+            "ui",
+          );
+        }
+      } else if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && !syncHeld()) {
+        const delta = (event.key === "ArrowRight" ? 1 : -1) * (event.shiftKey ? 15 : 5);
+        event.preventDefault();
+        const dur = getTrackDuration();
+        const next = Math.max(0, dur > 0 ? Math.min(dur, getPlayheadTime() + delta) : getPlayheadTime() + delta);
+        seek(next);
+      } else if (event.key === "[" || event.key === "]") {
+        event.preventDefault();
+        const curSpeed = now.data.speed ?? 1;
+        const step = event.key === "]" ? 0.05 : -0.05;
+        const nextSpeed = Math.round(Math.max(0.5, Math.min(2, curSpeed + step)) * 100) / 100;
+        void tools.callTool("card.player.setSpeed", { cardId: player.id, value: nextSpeed }, "ui");
+      }
     });
     apply();
   };

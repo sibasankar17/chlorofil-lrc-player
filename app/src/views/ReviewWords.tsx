@@ -39,6 +39,7 @@ import {
   RotateCcw,
   Save,
   SkipBack,
+  SlidersHorizontal,
   Square,
   ZoomIn,
   ZoomOut,
@@ -72,6 +73,7 @@ import {
   seek,
   subscribeSeek,
 } from "../player/engine";
+import { isLocalSongId } from "../player/localAudio";
 import { usePlayerData } from "../workspace";
 import type { Song } from "../subsonic/api";
 import { fetchSongFiles, type SongFiles, type StoredFile } from "../lyrics/service";
@@ -1153,7 +1155,9 @@ function StoragePanel({
   lyricsCard: string | undefined;
 }) {
   const [files, setFiles] = useState<SongFiles | null | undefined>(undefined);
+  const local = isLocalSongId(song.id);
   const read = () => {
+    if (local) return;
     setFiles(undefined);
     fetchSongFiles(song, WORKSPACE_ID)
       .then(setFiles)
@@ -1173,7 +1177,12 @@ function StoragePanel({
           <HardDrive /> Where it&apos;s stored
         </span>
       </summary>
-      {files === undefined ? (
+      {local ? (
+        <p className="py-2">
+          Stored in browser storage (IndexedDB audio bytes + workspace lyric cards) and played
+          directly from there.
+        </p>
+      ) : files === undefined ? (
         <p className="py-2">Asking the service…</p>
       ) : files === null ? (
         <p className="py-2">The service did not answer.</p>
@@ -1502,6 +1511,7 @@ export function ReviewWords({
   /** Off: a clicked word (or Replay) plays just that word. On: playing goes on from it. */
   const [playOn, setPlayOn] = useState(false);
   const [waveOpen, setWaveOpen] = useState(() => localStorage.getItem(WAVE_OPEN_KEY) !== "0");
+  const [controlsOpen, setControlsOpen] = useState(false);
   const [linesOpen, setLinesOpen] = useState(() => localStorage.getItem(LINES_OPEN_KEY) === "1");
   const [draft, setDraft] = useState<ReadonlyMap<string, LineTiming>>(() => new Map());
   const [past, setPast] = useState<readonly Edit[]>([]);
@@ -2219,13 +2229,13 @@ export function ReviewWords({
 
   return (
     <div className="flex flex-col gap-3">
-      {/* The timeline, pinned at the top while the tools and lines below scroll */}
+      {/* The timeline, pinned at the top on tall desktop screens while the tools and lines below scroll */}
       <section
         id="lyrics-timeline"
         aria-label="Timeline"
-        className="z-20 -mx-1 flex flex-col gap-2 bg-background/95 px-1 pb-2 pt-1 backdrop-blur [@media(min-height:820px)]:sticky [@media(min-height:820px)]:-top-6 [@media(min-height:820px)]:-mt-6 [@media(min-height:820px)]:pt-7"
+        className="z-20 -mx-1 flex flex-col gap-2 bg-background/95 px-1 pb-2 pt-1 backdrop-blur md:[@media(min-height:820px)]:sticky md:[@media(min-height:820px)]:-top-6 md:[@media(min-height:820px)]:-mt-6 md:[@media(min-height:820px)]:pt-7"
       >
-        <div className="flex flex-wrap items-center gap-2 border-b border-border pb-2.5">
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-border pb-2 sm:gap-2 sm:pb-2.5">
           <h3 className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-foreground [&_svg]:h-3.5 [&_svg]:w-3.5 [&_svg]:text-primary">
             <AudioWaveform /> Timeline
           </h3>
@@ -2261,12 +2271,12 @@ export function ReviewWords({
             {allWords.length} words · {doubtfulCount} to review
           </Badge>
           <span
-            className="text-xs text-muted-foreground"
+            className="hidden text-xs text-muted-foreground sm:inline"
             title="While the review is open, this page's playhead is not shared with other devices"
           >
             Sync off
           </span>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
+          <div className="flex w-full flex-wrap items-center gap-1 sm:ml-auto sm:w-auto sm:gap-2">
             <IconButton
               label="Undo (Ctrl+Z)"
               disabled={readOnly || past.length === 0}
@@ -2274,88 +2284,186 @@ export function ReviewWords({
             >
               <Undo2 className="h-4 w-4" />
             </IconButton>
-            <IconButton
-              label="Redo (Ctrl+Shift+Z)"
-              disabled={readOnly || future.length === 0}
-              onClick={redo}
-            >
-              <Redo2 className="h-4 w-4" />
-            </IconButton>
-            <span className="mx-1 h-5 w-px bg-border" aria-hidden />
-            <IconButton label="Go to start (Home)" onClick={toStart}>
-              <SkipBack className="h-4 w-4" />
-            </IconButton>
+            <span className="hidden sm:inline-flex">
+              <IconButton
+                label="Redo (Ctrl+Shift+Z)"
+                disabled={readOnly || future.length === 0}
+                onClick={redo}
+              >
+                <Redo2 className="h-4 w-4" />
+              </IconButton>
+            </span>
+            <span className="mx-0.5 hidden h-5 w-px bg-border sm:mx-1 sm:block" aria-hidden />
+            <span className="hidden sm:inline-flex">
+              <IconButton label="Go to start (Home)" onClick={toStart}>
+                <SkipBack className="h-4 w-4" />
+              </IconButton>
+            </span>
             <IconButton label={playing ? "Pause (Space)" : "Play (Space)"} onClick={togglePlay}>
               {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
             </IconButton>
-            <IconButton label="Stop: pause and back to the start" disabled={!live} onClick={stop}>
-              <Square className="h-4 w-4" />
-            </IconButton>
+            <span className="hidden sm:inline-flex">
+              <IconButton label="Stop: pause and back to the start" disabled={!live} onClick={stop}>
+                <Square className="h-4 w-4" />
+              </IconButton>
+            </span>
             <IconButton label="Go to playhead (C)" disabled={!live} onClick={toPlayhead}>
               <LocateFixed className="h-4 w-4" />
             </IconButton>
-            <select
-              value={rate}
-              onChange={(e) => {
-                const r = Number(e.target.value);
-                setRate(r);
-                audio.playbackRate = r;
-              }}
-              title="Playback speed"
-              className="rounded border border-input bg-background px-2 py-1 text-xs text-foreground"
-            >
-              <option value={1}>1×</option>
-              <option value={0.75}>0.75×</option>
-              <option value={0.5}>0.5×</option>
-            </select>
-            <IconButton label="Zoom out (−)" onClick={() => zoomStep(1.5)}>
-              <ZoomOut className="h-4 w-4" />
-            </IconButton>
-            <select
-              value={ZOOM_STEPS.includes(zoom) ? zoom : "custom"}
-              onChange={(e) =>
-                changeZoom(e.target.value === "fit" ? widest : Number(e.target.value))
-              }
-              title="Timeline width (Ctrl/⌘ + wheel or pinch zooms at the pointer)"
-              className="rounded border border-input bg-background px-2 py-1 text-xs text-foreground"
-            >
-              {!ZOOM_STEPS.includes(zoom) && (
-                <option value="custom">
-                  {zoom >= 60 ? formatLength(zoom) : `${zoom.toFixed(1)} s`}
-                </option>
-              )}
-              {ZOOM_STEPS.map((step) => (
-                <option key={step} value={step}>
-                  {step >= 60 ? `${String(step / 60)} min` : `${String(step)} s`}
-                </option>
-              ))}
-              <option value="fit">Fit song</option>
-            </select>
-            <IconButton label="Zoom in (+)" onClick={() => zoomStep(1 / 1.5)}>
-              <ZoomIn className="h-4 w-4" />
-            </IconButton>
-            <select
-              value={gain}
-              onChange={(e) => setGain(Number(e.target.value))}
-              title="Waveform height: taller for quiet tracks and channels"
-              className="rounded border border-input bg-background px-2 py-1 text-xs text-foreground"
-            >
-              {[1, 2, 4, 8].map((g) => (
-                <option key={g} value={g}>
-                  height ×{g}
-                </option>
-              ))}
-            </select>
-            <span className="min-w-[90px] text-right font-mono text-xs text-muted-foreground">
+            <div className="hidden flex-wrap items-center gap-2 sm:flex">
+              <select
+                value={rate}
+                onChange={(e) => {
+                  const r = Number(e.target.value);
+                  setRate(r);
+                  audio.playbackRate = r;
+                }}
+                title="Playback speed"
+                className="rounded border border-input bg-background px-2 py-1 text-xs text-foreground"
+              >
+                <option value={1}>1×</option>
+                <option value={0.75}>0.75×</option>
+                <option value={0.5}>0.5×</option>
+              </select>
+              <IconButton label="Zoom out (−)" onClick={() => zoomStep(1.5)}>
+                <ZoomOut className="h-4 w-4" />
+              </IconButton>
+              <select
+                value={ZOOM_STEPS.includes(zoom) ? zoom : "custom"}
+                onChange={(e) =>
+                  changeZoom(e.target.value === "fit" ? widest : Number(e.target.value))
+                }
+                title="Timeline width (Ctrl/⌘ + wheel or pinch zooms at the pointer)"
+                className="rounded border border-input bg-background px-2 py-1 text-xs text-foreground"
+              >
+                {!ZOOM_STEPS.includes(zoom) && (
+                  <option value="custom">
+                    {zoom >= 60 ? formatLength(zoom) : `${zoom.toFixed(1)} s`}
+                  </option>
+                )}
+                {ZOOM_STEPS.map((step) => (
+                  <option key={step} value={step}>
+                    {step >= 60 ? `${String(step / 60)} min` : `${String(step)} s`}
+                  </option>
+                ))}
+                <option value="fit">Fit song</option>
+              </select>
+              <IconButton label="Zoom in (+)" onClick={() => zoomStep(1 / 1.5)}>
+                <ZoomIn className="h-4 w-4" />
+              </IconButton>
+              <select
+                value={gain}
+                onChange={(e) => setGain(Number(e.target.value))}
+                title="Waveform height: taller for quiet tracks and channels"
+                className="rounded border border-input bg-background px-2 py-1 text-xs text-foreground"
+              >
+                {[1, 2, 4, 8].map((g) => (
+                  <option key={g} value={g}>
+                    height ×{g}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <span className="ml-auto min-w-[76px] text-right font-mono text-[11px] tabular-nums text-muted-foreground sm:ml-0 sm:min-w-[90px] sm:text-xs">
               {formatStamp(live ? (scrubTime ?? playheadTime) : 0)} / {formatLength(duration)}
+            </span>
+            <span className="inline-flex sm:hidden">
+              <IconButton
+                label={controlsOpen ? "Hide timeline options" : "Timeline options"}
+                active={controlsOpen}
+                onClick={() => setControlsOpen((open) => !open)}
+              >
+                <SlidersHorizontal className="h-4 w-4" />
+              </IconButton>
             </span>
           </div>
         </div>
 
         {waveOpen && (
           <>
-            {/* What the timeline shows and what you hear */}
-            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            {/* Mobile progressive reveal options drawer */}
+            {controlsOpen && (
+              <div className="flex flex-col gap-2 rounded-lg border border-border/70 bg-card/60 p-2 sm:hidden">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <IconButton
+                    label="Redo (Ctrl+Shift+Z)"
+                    disabled={readOnly || future.length === 0}
+                    onClick={redo}
+                  >
+                    <Redo2 className="h-4 w-4" />
+                  </IconButton>
+                  <IconButton label="Go to start (Home)" onClick={toStart}>
+                    <SkipBack className="h-4 w-4" />
+                  </IconButton>
+                  <IconButton label="Stop: pause and back to the start" disabled={!live} onClick={stop}>
+                    <Square className="h-4 w-4" />
+                  </IconButton>
+                  <select
+                    value={rate}
+                    onChange={(e) => {
+                      const r = Number(e.target.value);
+                      setRate(r);
+                      audio.playbackRate = r;
+                    }}
+                    title="Playback speed"
+                    className="ml-auto rounded border border-input bg-background px-2 py-1 text-xs text-foreground"
+                  >
+                    <option value={1}>1×</option>
+                    <option value={0.75}>0.75×</option>
+                    <option value={0.5}>0.5×</option>
+                  </select>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex items-center gap-1">
+                    <IconButton label="Zoom out (−)" onClick={() => zoomStep(1.5)}>
+                      <ZoomOut className="h-4 w-4" />
+                    </IconButton>
+                    <select
+                      value={ZOOM_STEPS.includes(zoom) ? zoom : "custom"}
+                      onChange={(e) =>
+                        changeZoom(e.target.value === "fit" ? widest : Number(e.target.value))
+                      }
+                      title="Timeline width"
+                      className="rounded border border-input bg-background px-2 py-1 text-xs text-foreground"
+                    >
+                      {!ZOOM_STEPS.includes(zoom) && (
+                        <option value="custom">
+                          {zoom >= 60 ? formatLength(zoom) : `${zoom.toFixed(1)} s`}
+                        </option>
+                      )}
+                      {ZOOM_STEPS.map((step) => (
+                        <option key={step} value={step}>
+                          {step >= 60 ? `${String(step / 60)} min` : `${String(step)} s`}
+                        </option>
+                      ))}
+                      <option value="fit">Fit song</option>
+                    </select>
+                    <IconButton label="Zoom in (+)" onClick={() => zoomStep(1 / 1.5)}>
+                      <ZoomIn className="h-4 w-4" />
+                    </IconButton>
+                  </div>
+                  <select
+                    value={gain}
+                    onChange={(e) => setGain(Number(e.target.value))}
+                    title="Waveform height"
+                    className="ml-auto rounded border border-input bg-background px-2 py-1 text-xs text-foreground"
+                  >
+                    {[1, 2, 4, 8].map((g) => (
+                      <option key={g} value={g}>
+                        height ×{g}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
+            {/* What the timeline shows and what you hear (collapsible on mobile) */}
+            <div
+              className={`${
+                controlsOpen ? "flex" : "hidden sm:flex"
+              } flex-wrap items-center gap-1.5 text-xs text-muted-foreground sm:gap-2`}
+            >
               <span className="font-semibold text-foreground">Show</span>
               {TRACKS.map((key) => (
                 <button
@@ -2363,7 +2471,7 @@ export function ReviewWords({
                   type="button"
                   aria-pressed={shown.includes(key)}
                   onClick={() => toggleWave(key)}
-                  className={`rounded-full border px-2.5 py-0.5 transition-colors ${
+                  className={`rounded-full border px-2 py-0.5 transition-colors sm:px-2.5 ${
                     shown.includes(key)
                       ? "border-transparent text-background"
                       : "border-border text-muted-foreground hover:text-foreground"
@@ -2378,7 +2486,7 @@ export function ReviewWords({
                 type="button"
                 aria-pressed={showSuggest}
                 onClick={() => setShowSuggest(!showSuggest)}
-                className={`rounded-full border px-2.5 py-0.5 transition-colors ${
+                className={`rounded-full border px-2 py-0.5 transition-colors sm:px-2.5 ${
                   showSuggest
                     ? "border-transparent bg-amber-500 text-background"
                     : "border-border text-muted-foreground hover:text-foreground"
@@ -2387,7 +2495,8 @@ export function ReviewWords({
               >
                 suggestions
               </button>
-              <span className="ml-4 font-semibold text-foreground">Hear</span>
+              <span className="basis-full sm:hidden" aria-hidden />
+              <span className="font-semibold text-foreground sm:ml-4">Hear</span>
               {(["mix", "vocals", "music"] as const).map((value) => (
                 <button
                   key={value}
@@ -2395,7 +2504,7 @@ export function ReviewWords({
                   aria-pressed={source === value}
                   disabled={value !== "mix" && !separated}
                   onClick={() => playerCommands.act("setSource", { value })}
-                  className={`rounded-full border px-2.5 py-0.5 transition-colors disabled:opacity-40 ${
+                  className={`rounded-full border px-2 py-0.5 transition-colors disabled:opacity-40 sm:px-2.5 ${
                     source === value
                       ? "border-transparent bg-primary text-primary-foreground"
                       : "border-border hover:text-foreground"
@@ -2779,11 +2888,11 @@ export function ReviewWords({
       />
       {last}
 
-      {/* The editor dock: the line and the word being edited, pinned to the bottom of the view */}
+      {/* The editor dock: the line and the word being edited, pinned to the bottom on desktop/tablet screens */}
       <div
         id="lyrics-editor"
         aria-label="Line and word editor"
-        className="sticky -bottom-6 z-30 -mx-1 -mb-6 flex flex-col gap-1.5 border-t border-border bg-background/95 px-1 pb-6 pt-2 shadow-lg backdrop-blur"
+        className="z-30 -mx-1 flex flex-col gap-1.5 border-t border-border bg-background/95 px-1 pt-2 md:sticky md:-bottom-6 md:-mb-6 md:pb-6 md:shadow-lg md:backdrop-blur"
       >
         {/* The line the next stamp sets, and what can be done to it */}
         {target && (

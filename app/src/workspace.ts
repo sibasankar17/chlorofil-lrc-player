@@ -33,6 +33,9 @@ export function bindWorkspace(boundStore: WorkspaceStore, boundRegistry: Command
   for (const listener of listeners) listener();
 }
 
+/** Current workspace tree, or null before the mount has booted. */
+export const getTree = (): CardNode | null => store?.getState().tree ?? null;
+
 const listeners = new Set<() => void>();
 
 function subscribe(listener: () => void): () => void {

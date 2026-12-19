@@ -16,9 +16,8 @@ const BACKEND_URL = process.env["LRC_BACKEND_URL"] ?? "http://127.0.0.1:4011";
  */
 const ICON_IMPORTS = "lucide-react/dynamicIconImports";
 
-const BASE = process.env["LRC_BASE"] ?? "/lrc/";
+const BASE = "/";
 const HMR_CLIENT_PORT = Number(process.env["LRC_HMR_CLIENT_PORT"] ?? "") || undefined;
-const BEHIND_PROXY = process.env["LRC_BEHIND_PROXY"] === "1";
 
 export default defineConfig({
   plugins: [react()],
@@ -26,10 +25,10 @@ export default defineConfig({
   build: { target: "es2022", chunkSizeWarningLimit: 1000 },
   optimizeDeps: { exclude: [ICON_IMPORTS] },
   server: {
-    host: process.env["LRC_DEV_HOST"] ?? "127.0.0.1",
-    port: Number(process.env["LRC_DEV_PORT"] ?? "") || 9100,
+    host: "0.0.0.0",
+    port: Number(process.env["PORT"] ?? "") || 3000,
     ...(HMR_CLIENT_PORT !== undefined ? { hmr: { clientPort: HMR_CLIENT_PORT } } : {}),
-    ...(BEHIND_PROXY ? { allowedHosts: true as const } : {}),
+    allowedHosts: true,
     proxy: {
       "/rest": { target: NAVIDROME_URL, changeOrigin: true },
       "/lrc-api/chlorofil": {

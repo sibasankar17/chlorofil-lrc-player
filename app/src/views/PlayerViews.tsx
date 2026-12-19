@@ -5,7 +5,15 @@
  * card (visualizer and lyrics), the sound card and the queue card. In the shell's bottom dock: one
  * row.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   type CardRead,
   DOCK_POSITION_ATTR,
@@ -16,6 +24,9 @@ import {
 import {
   AudioLines,
   AudioWaveform,
+  ChevronDown,
+  ChevronUp,
+  FolderOpen,
   ListMusic,
   Moon,
   Pause,
@@ -23,16 +34,24 @@ import {
   Repeat,
   Repeat1,
   RotateCcw,
+  RotateCw,
   Shuffle,
   SkipBack,
   SkipForward,
   SlidersHorizontal,
   Volume2,
+  VolumeX,
 } from "lucide-react";
 import type { Line } from "../lyrics/lrc";
 import { FACT, formatLength, textFact } from "../music/data";
 import { DEVICE } from "../player/device";
 import { getPlayheadTime, playerCommands, seek, songCommands } from "../player/engine";
+import {
+  isLocalSongId,
+  isMissingFromBrowserStorage,
+  subscribeLocalAudio,
+} from "../player/localAudio";
+import { addLocalFilesToWorkspace } from "../player/localImport";
 import { coverUrl } from "../subsonic/api";
 import {
   type LyricAlign,
@@ -55,6 +74,118 @@ import { createCard, useCardOfType, usePlayerData, useQueue } from "../workspace
 import { Choice, Row, Section, Toggle } from "./controls";
 import { CurrentLine, type SongLyrics, useSongLyrics } from "./parts";
 import { Cover, IconButton } from "./ui";
+
+const LOCAL_AUDIO_ACCEPT =
+  "audio/*,.mp3,.wav,.flac,.m4a,.aac,.ogg,.opus,.webm,.mp4,.lrc,.txt";
+
+/** Picks local audio (and optional .lrc) files from disk and starts playing them immediately. */
+function LocalFilePicker({
+  mode = "button",
+  label = "Play local files",
+  disabled = false,
+  onDone,
+  onError,
+}: {
+  mode?: "primary" | "button" | "icon";
+  label?: string;
+  disabled?: boolean;
+  onDone?: (text: string) => void;
+  onError?: (cause: unknown) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+
+  const handleFiles = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget;
+    const files = input.files;
+    if (!files || files.length === 0) return;
+    setBusy(true);
+    void addLocalFilesToWorkspace(files, { play: true })
+      .then((result) => {
+        if (result.queued === 0) {
+          onDone?.("No supported audio files found");
+          return;
+        }
+        const lyricsNote =
+          result.lyricsLoaded > 0
+            ? ` · ${String(result.lyricsLoaded)} lyric file${result.lyricsLoaded === 1 ? "" : "s"} attached`
+            : "";
+        onDone?.(
+          `Playing ${String(result.queued)} local file${result.queued === 1 ? "" : "s"}${lyricsNote}`,
+        );
+      })
+      .catch((cause: unknown) => {
+        onError?.(cause);
+      })
+      .finally(() => {
+        setBusy(false);
+        input.value = "";
+      });
+  };
+
+  return (
+    <>
+      <input
+        ref={inputRef}
+        type="file"
+        multiple
+        accept={LOCAL_AUDIO_ACCEPT}
+        aria-label={label}
+        className="hidden"
+        onChange={handleFiles}
+      />
+      {mode === "icon" ? (
+        <IconButton
+          label={busy ? "Loading local files…" : label}
+          disabled={disabled || busy}
+          onClick={() => {
+            inputRef.current?.click();
+          }}
+        >
+          <FolderOpen className="h-4 w-4" />
+        </IconButton>
+      ) : (
+        <ButtonLike
+          primary={mode === "primary"}
+          disabled={disabled || busy}
+          onClick={() => {
+            inputRef.current?.click();
+          }}
+        >
+          <FolderOpen className="h-4 w-4" aria-hidden />
+          {busy ? "Loading…" : label}
+        </ButtonLike>
+      )}
+    </>
+  );
+}
+
+function ButtonLike({
+  primary,
+  disabled,
+  onClick,
+  children,
+}: {
+  primary: boolean;
+  disabled: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 ${
+        primary
+          ? "bg-primary text-primary-foreground hover:bg-primary/90"
+          : "border border-border bg-secondary text-secondary-foreground hover:bg-secondary/80"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
 
 const NEXT_REPEAT: Record<RepeatMode, RepeatMode> = { off: "all", all: "one", one: "off" };
 
@@ -86,16 +217,28 @@ interface StageProps {
   thumbnail?: boolean;
 }
 
-/** The seek bar with elapsed and total time; seeking moves the audio, it is not card state. */
-export function SeekBar() {
+/** The seek bar with elapsed/total time, hover timestamp preview, and A–B loop range highlight. */
+export function SeekBar({ loop }: { loop?: LoopState | undefined }) {
   const { duration } = useAudio();
   const second = usePlayhead(useCallback((time: number) => Math.floor(time), []));
   const [dragTime, setDragTime] = useState<number | null>(null);
+  const [hoverTime, setHoverTime] = useState<number | null>(null);
   const draggingRef = useRef(false);
   const trackRef = useRef<HTMLDivElement>(null);
   const max = Number.isFinite(duration) && duration > 0 ? duration : 0;
   const shown = dragTime ?? Math.min(second, max || second);
   const percent = max > 0 ? Math.min(100, Math.max(0, (shown / max) * 100)) : 0;
+
+  const loopA = loop?.a;
+  const loopB = loop?.b;
+  const hasLoopRange =
+    max > 0 && typeof loopA === "number" && typeof loopB === "number" && loopB > loopA;
+  const loopLeft = hasLoopRange ? Math.max(0, Math.min(100, (loopA / max) * 100)) : 0;
+  const loopWidth = hasLoopRange
+    ? Math.max(0, Math.min(100 - loopLeft, ((loopB - loopA) / max) * 100))
+    : 0;
+  const hoverPercent =
+    hoverTime !== null && max > 0 ? Math.max(0, Math.min(100, (hoverTime / max) * 100)) : 0;
 
   const timeAt = (clientX: number): number => {
     const box = trackRef.current?.getBoundingClientRect();
@@ -122,11 +265,18 @@ export function SeekBar() {
           event.stopPropagation();
           event.currentTarget.setPointerCapture(event.pointerId);
           draggingRef.current = true;
-          setDragTime(timeAt(event.clientX));
+          const t = timeAt(event.clientX);
+          setDragTime(t);
+          setHoverTime(t);
         }}
         onPointerMove={(event) => {
-          if (!draggingRef.current) return;
-          setDragTime(timeAt(event.clientX));
+          if (max <= 0) return;
+          const t = timeAt(event.clientX);
+          setHoverTime(t);
+          if (draggingRef.current) setDragTime(t);
+        }}
+        onPointerLeave={() => {
+          if (!draggingRef.current) setHoverTime(null);
         }}
         onPointerUp={(event) => {
           if (!draggingRef.current) return;
@@ -138,6 +288,7 @@ export function SeekBar() {
         onPointerCancel={() => {
           draggingRef.current = false;
           setDragTime(null);
+          setHoverTime(null);
         }}
         onKeyDown={(event) => {
           if (max <= 0) return;
@@ -157,13 +308,28 @@ export function SeekBar() {
           max > 0 ? "cursor-pointer" : "cursor-default opacity-50"
         }`}
       >
-        <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-          <div className="h-full rounded-full bg-primary" style={{ width: `${percent}%` }} />
+        {hoverTime !== null && max > 0 && (
+          <span
+            aria-hidden
+            className="pointer-events-none absolute -top-6 -translate-x-1/2 rounded border border-border bg-popover px-1.5 py-0.5 text-[10px] font-medium text-popover-foreground shadow-sm"
+            style={{ left: `${hoverPercent}%` }}
+          >
+            {formatLength(Math.floor(hoverTime))}
+          </span>
+        )}
+        <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-muted transition-[height] group-hover:h-2">
+          {hasLoopRange && (
+            <div
+              className={`absolute inset-y-0 ${loop?.active ? "bg-primary/35" : "bg-muted-foreground/30"}`}
+              style={{ left: `${loopLeft}%`, width: `${loopWidth}%` }}
+            />
+          )}
+          <div className="relative h-full rounded-full bg-primary" style={{ width: `${percent}%` }} />
         </div>
         <span
           aria-hidden
           className={`pointer-events-none absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-background bg-primary shadow-sm transition-transform ${
-            dragTime !== null ? "scale-125" : "group-hover:scale-110"
+            dragTime !== null ? "scale-125" : "scale-95 group-hover:scale-110"
           }`}
           style={{ left: `${percent}%` }}
         />
@@ -275,25 +441,51 @@ function SleepTimerControl({ ctx }: { ctx: PlayerContext }) {
   );
 }
 
-/** Shuffle, previous, play / pause, next, repeat, sleep timer and volume: each one action or tool call. */
-function Transport({ ctx }: { ctx: PlayerContext }) {
+/** Shuffle, previous, -10s, play / pause, +10s, next, repeat, sleep timer, mute and volume. */
+function Transport({
+  ctx,
+  minimalMobile = false,
+}: {
+  ctx: PlayerContext;
+  /** On mobile tile/full deck, show only core playback controls on the primary row; extras live in the progressive reveal drawer. */
+  minimalMobile?: boolean;
+}) {
   const { shuffle, repeat, volume, now } = ctx.data;
   const { callAction } = ctx;
+  const prevVolume = useRef(0.8);
+  const { duration } = useAudio();
   const here = ctx.data.device === DEVICE;
   const together = ctx.data.mode === "together";
   const along = !here && soundsOn(ctx.data, DEVICE);
   const playing = ctx.data.playing && (here || along);
   const elsewhere = ctx.data.playing && !here && !along;
   const step = playerCommands.step;
+  const muted = volume <= 0.001;
+
+  const skipBy = (delta: number) => {
+    const cur = getPlayheadTime();
+    const max = Number.isFinite(duration) && duration > 0 ? duration : Infinity;
+    seek(Math.max(0, Math.min(max, cur + delta)));
+  };
+
+  const toggleMute = () => {
+    if (!muted) {
+      prevVolume.current = volume;
+      callAction("setVolume", { value: 0 });
+    } else {
+      callAction("setVolume", { value: prevVolume.current > 0.05 ? prevVolume.current : 0.8 });
+    }
+  };
+
   return (
-    <div className="flex flex-wrap items-center justify-center gap-1">
+    <div className="flex flex-col items-center gap-1.5 sm:flex-row sm:flex-wrap sm:justify-center sm:gap-1">
       {elsewhere && !together && (
-        <span className="mr-2 rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground">
+        <span className="w-full rounded-full bg-muted px-2.5 py-0.5 text-center text-[11px] text-muted-foreground sm:mr-2 sm:w-auto sm:text-xs">
           Playing on another device · Play to move it here
         </span>
       )}
       {elsewhere && together && (
-        <span className="mr-2 rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground">
+        <span className="w-full rounded-full bg-muted px-2.5 py-0.5 text-center text-[11px] text-muted-foreground sm:mr-2 sm:w-auto sm:text-xs">
           Playing on another device · Play to play here too
         </span>
       )}
@@ -301,57 +493,115 @@ function Transport({ ctx }: { ctx: PlayerContext }) {
         <button
           type="button"
           onClick={() => callAction("leave", { device: DEVICE })}
-          className="mr-2 rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground hover:bg-accent"
+          className="w-full rounded-full bg-muted px-2.5 py-0.5 text-center text-[11px] text-muted-foreground hover:bg-accent sm:mr-2 sm:w-auto sm:text-xs"
         >
           Playing here too · Stop here
         </button>
       )}
-      <IconButton
-        label="Shuffle"
-        active={shuffle}
-        onClick={() => callAction("setShuffle", { on: !shuffle })}
+      <div className="flex items-center justify-center gap-1.5 sm:contents">
+        <span className={minimalMobile ? "inline-flex" : "hidden sm:inline-flex"}>
+          <IconButton
+            label="Shuffle"
+            active={shuffle}
+            onClick={() => callAction("setShuffle", { on: !shuffle })}
+          >
+            <Shuffle className="h-4 w-4" />
+          </IconButton>
+        </span>
+        <IconButton label="Previous" onClick={() => step(-1)}>
+          <SkipBack className="h-5 w-5" />
+        </IconButton>
+        <span className={minimalMobile ? "hidden sm:inline-flex" : "inline-flex"}>
+          <IconButton label="Back 10s (←)" disabled={!now} onClick={() => skipBy(-10)}>
+            <RotateCcw className="h-4 w-4" />
+          </IconButton>
+        </span>
+        <IconButton
+          label={playing ? "Pause (Space)" : "Play (Space)"}
+          large
+          disabled={!now}
+          onClick={() =>
+            elsewhere && together
+              ? callAction("join", { device: DEVICE })
+              : callAction(playing ? "pause" : "resume", playing ? {} : { device: DEVICE })
+          }
+        >
+          {playing ? <Pause className="h-6 w-6" /> : <Play className="h-6 w-6" />}
+        </IconButton>
+        <span className={minimalMobile ? "hidden sm:inline-flex" : "inline-flex"}>
+          <IconButton label="Forward 10s (→)" disabled={!now} onClick={() => skipBy(10)}>
+            <RotateCw className="h-4 w-4" />
+          </IconButton>
+        </span>
+        <IconButton label="Next" onClick={() => step(1)}>
+          <SkipForward className="h-5 w-5" />
+        </IconButton>
+        <span className={minimalMobile ? "inline-flex" : "hidden sm:inline-flex"}>
+          <IconButton
+            label={`Repeat: ${repeat}`}
+            active={repeat !== "off"}
+            onClick={() => callAction("setRepeat", { mode: NEXT_REPEAT[repeat] })}
+          >
+            {repeat === "one" ? <Repeat1 className="h-4 w-4" /> : <Repeat className="h-4 w-4" />}
+          </IconButton>
+        </span>
+        <span className="hidden sm:inline-flex">
+          <SleepTimerControl ctx={ctx} />
+        </span>
+      </div>
+      <div
+        className={`${
+          minimalMobile ? "hidden sm:flex" : "flex"
+        } w-full items-center justify-center gap-1 sm:ml-1 sm:w-auto sm:gap-1.5`}
       >
-        <Shuffle className="h-4 w-4" />
-      </IconButton>
-      <IconButton label="Previous" onClick={() => step(-1)}>
-        <SkipBack className="h-5 w-5" />
-      </IconButton>
-      <IconButton
-        label={playing ? "Pause" : "Play"}
-        large
-        disabled={!now}
-        onClick={() =>
-          elsewhere && together
-            ? callAction("join", { device: DEVICE })
-            : callAction(playing ? "pause" : "resume", playing ? {} : { device: DEVICE })
-        }
-      >
-        {playing ? <Pause className="h-6 w-6" /> : <Play className="h-6 w-6" />}
-      </IconButton>
-      <IconButton label="Next" onClick={() => step(1)}>
-        <SkipForward className="h-5 w-5" />
-      </IconButton>
-      <IconButton
-        label={`Repeat: ${repeat}`}
-        active={repeat !== "off"}
-        onClick={() => callAction("setRepeat", { mode: NEXT_REPEAT[repeat] })}
-      >
-        {repeat === "one" ? <Repeat1 className="h-4 w-4" /> : <Repeat className="h-4 w-4" />}
-      </IconButton>
-      <SleepTimerControl ctx={ctx} />
-      <label className="ml-2 flex items-center gap-1.5 text-muted-foreground">
-        <Volume2 className="h-4 w-4" aria-hidden />
-        <input
-          type="range"
-          min={0}
-          max={1}
-          step={0.01}
-          value={volume}
-          onChange={(event) => callAction("setVolume", { value: Number(event.target.value) })}
-          aria-label="Volume"
-          className="h-1 w-24 cursor-pointer accent-primary"
-        />
-      </label>
+        {!minimalMobile && (
+          <>
+            <span className="inline-flex sm:hidden">
+              <IconButton
+                label="Shuffle"
+                active={shuffle}
+                onClick={() => callAction("setShuffle", { on: !shuffle })}
+              >
+                <Shuffle className="h-4 w-4" />
+              </IconButton>
+            </span>
+            <span className="inline-flex sm:hidden">
+              <IconButton
+                label={`Repeat: ${repeat}`}
+                active={repeat !== "off"}
+                onClick={() => callAction("setRepeat", { mode: NEXT_REPEAT[repeat] })}
+              >
+                {repeat === "one" ? (
+                  <Repeat1 className="h-4 w-4" />
+                ) : (
+                  <Repeat className="h-4 w-4" />
+                )}
+              </IconButton>
+            </span>
+            <span className="inline-flex sm:hidden">
+              <SleepTimerControl ctx={ctx} />
+            </span>
+          </>
+        )}
+        <div className="flex min-w-0 flex-1 items-center justify-center gap-1.5 text-muted-foreground sm:flex-none">
+          <IconButton label={muted ? "Unmute (M)" : "Mute (M)"} onClick={toggleMute}>
+            {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+          </IconButton>
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.01}
+            value={volume}
+            onChange={(event) => callAction("setVolume", { value: Number(event.target.value) })}
+            aria-label="Volume"
+            className="h-1.5 min-w-0 flex-1 touch-none cursor-pointer accent-primary sm:h-1 sm:w-24 sm:flex-none"
+          />
+          <span className="w-8 shrink-0 text-right text-[11px] tabular-nums">
+            {String(Math.round(volume * 100))}%
+          </span>
+        </div>
+      </div>
     </div>
   );
 }
@@ -557,8 +807,19 @@ export function PlayerThumbnail({ ctx }: { ctx: ThumbnailContext }) {
         <AudioLines className="h-10 w-10 opacity-30" />
         <div className="flex flex-col gap-1">
           <p className="text-base font-semibold text-foreground">Nothing playing</p>
-          <p className="text-xs">Pick a song from your music to start playback.</p>
+          <p className="text-xs">
+            Pick a song from your library or play audio files directly from this device.
+          </p>
         </div>
+        <LocalFilePicker
+          mode="primary"
+          onDone={(text) => {
+            ctx.notify({ level: "success", text });
+          }}
+          onError={(cause) => {
+            ctx.reportError(cause);
+          }}
+        />
       </div>
     );
   }
@@ -606,7 +867,7 @@ function Strip({ ctx, now, lyrics }: StageProps) {
   const lines: readonly Line[] = lyrics.lines;
   const facts = now?.summary.facts;
   return (
-    <div className="grid grid-cols-1 items-center gap-x-6 gap-y-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1.2fr)]">
+    <div className="grid grid-cols-1 items-center gap-x-6 gap-y-2 pb-[env(safe-area-inset-bottom)] md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1.2fr)]">
       <div className="flex min-w-0 items-center gap-3">
         <Cover
           src={coverUrl(textFact(facts, FACT.cover) || undefined, 128)}
@@ -631,10 +892,20 @@ function Strip({ ctx, now, lyrics }: StageProps) {
             <AudioWaveform className="h-4 w-4" />
           </IconButton>
         )}
+        <LocalFilePicker
+          mode="icon"
+          disabled={ctx.readOnly}
+          onDone={(text) => {
+            ctx.notify({ level: "success", text });
+          }}
+          onError={(cause) => {
+            ctx.reportError(cause);
+          }}
+        />
       </div>
       <div className="flex min-w-0 flex-col gap-1">
         <Transport ctx={ctx} />
-        <SeekBar />
+        <SeekBar loop={ctx.data.loop} />
       </div>
       <div className="hidden min-w-0 text-right md:block">
         <CurrentLine lines={lines} live />
@@ -661,7 +932,10 @@ function Links({ ctx }: { ctx: PlayerContext }) {
       id: queue?.id ?? null,
       type: QUEUE,
       title: "Queue",
-      note: !queue || queue.count === 0 ? "empty" : `${String(queue.count)} songs`,
+      note:
+        !queue || queue.count === 0
+          ? "empty"
+          : `${String(queue.count)} song${queue.count === 1 ? "" : "s"}`,
       icon: ListMusic,
     },
   ];
@@ -685,28 +959,56 @@ function Links({ ctx }: { ctx: PlayerContext }) {
   );
 }
 
-/** The deck: cover and title, seek bar, transport, cues and loop, then the ways to the other cards. */
+/** The deck: cover and title, seek bar, transport, progressive secondary controls on mobile, and links. */
 function Deck({ ctx, now, thumbnail }: StageProps) {
+  const [moreOpen, setMoreOpen] = useState(false);
+  const { duration } = useAudio();
   const facts = now?.summary.facts;
+  const songId = textFact(facts, FACT.songId);
+  const missingLocal = useSyncExternalStore(
+    subscribeLocalAudio,
+    () => isLocalSongId(songId) && isMissingFromBrowserStorage(songId),
+  );
+  const volume = ctx.data.volume;
+  const muted = volume <= 0.001;
+  const prevVolume = useRef(0.8);
+  const skipBy = (delta: number) => {
+    const cur = getPlayheadTime();
+    const max = Number.isFinite(duration) && duration > 0 ? duration : Infinity;
+    seek(Math.max(0, Math.min(max, cur + delta)));
+  };
+  const activeExtras = [
+    ctx.data.sleepUntil ? "Sleep" : null,
+    ctx.data.loop?.active ? "A–B" : null,
+    ctx.data.source && ctx.data.source !== "mix"
+      ? ctx.data.source === "music"
+        ? "Karaoke"
+        : "Vocals"
+      : null,
+    muted ? "Muted" : null,
+  ].filter(Boolean);
+
   return (
-    <div className={`flex w-full ${thumbnail ? "px-1" : ""} flex-col gap-4`}>
-      <div className="flex items-center gap-4">
+    <div className={`flex w-full flex-col ${thumbnail ? "gap-2 px-1" : "gap-3.5 sm:gap-4"}`}>
+      <div className={`flex items-center ${thumbnail ? "gap-2.5" : "gap-3 sm:gap-4"}`}>
         <Cover
           src={coverUrl(textFact(facts, FACT.cover) || undefined, 300)}
-          size={thumbnail ? "h-20 w-20" : "h-28 w-28"}
+          size={thumbnail ? "h-12 w-12" : "h-16 w-16 sm:h-28 sm:w-28"}
           alt=""
         />
-        <div className="flex min-w-0 flex-col gap-1">
-          <h3 className={`truncate ${thumbnail ? "text-xl" : "text-2xl"} font-bold tracking-tight`}>
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5 sm:gap-1">
+          <h3
+            className={`truncate font-bold tracking-tight ${thumbnail ? "text-base" : "text-xl sm:text-2xl"}`}
+          >
             {now?.meta.title ?? "Nothing playing"}
           </h3>
-          <p className="truncate text-sm text-muted-foreground">
+          <p className="truncate text-xs text-muted-foreground sm:text-sm">
             {[textFact(facts, FACT.artist), textFact(facts, FACT.album)]
               .filter(Boolean)
               .join(" · ")}
           </p>
-          {now && (
-            <div className="flex flex-wrap items-center gap-3">
+          {!thumbnail && now && (
+            <div className="hidden flex-wrap items-center gap-3 pt-1 sm:flex">
               <button
                 type="button"
                 onClick={() => ctx.navigate(now.meta.id)}
@@ -723,26 +1025,192 @@ function Deck({ ctx, now, thumbnail }: StageProps) {
                 <AudioWaveform className="h-3.5 w-3.5" aria-hidden />
                 Open waveform
               </button>
+              <LocalFilePicker
+                mode={missingLocal ? "primary" : "button"}
+                label={missingLocal ? "Load audio file" : "Play local files"}
+                disabled={ctx.readOnly}
+                onDone={(text) => {
+                  ctx.notify({ level: "success", text });
+                }}
+                onError={(cause) => {
+                  ctx.reportError(cause);
+                }}
+              />
             </div>
           )}
         </div>
       </div>
-      <SeekBar />
-      <Transport ctx={ctx} />
-      <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
-        {now && textFact(facts, FACT.songId) && <Cues now={now} />}
-        <LoopControls ctx={ctx} />
-        {facts?.[FACT.stems] === true && (
-          <Choice
-            label="Track"
-            options={SOURCES}
-            value={ctx.data.source ?? "mix"}
-            names={{ music: "karaoke", vocals: "vocals only" }}
-            onPick={(value) => ctx.callAction("setSource", { value })}
+      {missingLocal && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-500">
+          <span className="min-w-0 flex-1">
+            {thumbnail
+              ? "File not in this browser's storage."
+              : "File not in this browser's storage — pick it again to store and play here."}
+          </span>
+          <LocalFilePicker
+            mode="primary"
+            label={thumbnail ? "Load file" : "Load audio file"}
+            disabled={ctx.readOnly}
+            onDone={(text) => {
+              ctx.notify({ level: "success", text });
+            }}
+            onError={(cause) => {
+              ctx.reportError(cause);
+            }}
           />
-        )}
-      </div>
-      {!thumbnail && <Links ctx={ctx} />}
+        </div>
+      )}
+      {!now && !thumbnail && (
+        <div className="sm:hidden">
+          <LocalFilePicker
+            mode="primary"
+            label="Play local files"
+            disabled={ctx.readOnly}
+            onDone={(text) => {
+              ctx.notify({ level: "success", text });
+            }}
+            onError={(cause) => {
+              ctx.reportError(cause);
+            }}
+          />
+        </div>
+      )}
+      <SeekBar loop={ctx.data.loop} />
+      <Transport ctx={ctx} minimalMobile />
+      {!thumbnail && (
+        <>
+          {/* Progressive reveal trigger on mobile; desktop shows everything inline below */}
+          <div className="flex justify-center sm:hidden">
+            <button
+              type="button"
+              aria-expanded={moreOpen}
+              onClick={() => setMoreOpen((open) => !open)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden />
+              <span>{moreOpen ? "Hide controls" : "More controls"}</span>
+              {!moreOpen && activeExtras.length > 0 && (
+                <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                  {activeExtras.join(" · ")}
+                </span>
+              )}
+              {moreOpen ? (
+                <ChevronUp className="h-3.5 w-3.5" aria-hidden />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+              )}
+            </button>
+          </div>
+          <div
+            className={`${
+              moreOpen ? "flex" : "hidden sm:flex"
+            } flex-col gap-3 rounded-xl border border-border/70 bg-card/60 p-3 sm:contents sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0`}
+          >
+            {/* Mobile-only extras moved out of primary transport row */}
+            <div className="flex flex-col gap-2.5 sm:hidden">
+              <div className="flex items-center justify-center gap-3">
+                <button
+                  type="button"
+                  disabled={!now}
+                  onClick={() => skipBy(-10)}
+                  className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-3 py-1.5 text-xs text-foreground disabled:opacity-40"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+                  −10s
+                </button>
+                <button
+                  type="button"
+                  disabled={!now}
+                  onClick={() => skipBy(10)}
+                  className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-3 py-1.5 text-xs text-foreground disabled:opacity-40"
+                >
+                  <RotateCw className="h-3.5 w-3.5" aria-hidden />
+                  +10s
+                </button>
+                <SleepTimerControl ctx={ctx} />
+              </div>
+              <div className="flex items-center gap-2 text-muted-foreground">
+                <IconButton
+                  label={muted ? "Unmute (M)" : "Mute (M)"}
+                  onClick={() => {
+                    if (!muted) {
+                      prevVolume.current = volume;
+                      ctx.callAction("setVolume", { value: 0 });
+                    } else {
+                      ctx.callAction("setVolume", {
+                        value: prevVolume.current > 0.05 ? prevVolume.current : 0.8,
+                      });
+                    }
+                  }}
+                >
+                  {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                </IconButton>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  value={volume}
+                  onChange={(event) =>
+                    ctx.callAction("setVolume", { value: Number(event.target.value) })
+                  }
+                  aria-label="Volume"
+                  className="h-1.5 min-w-0 flex-1 touch-none cursor-pointer accent-primary"
+                />
+                <span className="w-8 shrink-0 text-right text-[11px] tabular-nums">
+                  {String(Math.round(volume * 100))}%
+                </span>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 border-t border-border/50 pt-2.5 sm:border-t-0 sm:pt-0">
+              {now && textFact(facts, FACT.songId) && <Cues now={now} />}
+              <LoopControls ctx={ctx} />
+              {facts?.[FACT.stems] === true && (
+                <Choice
+                  label="Track"
+                  options={SOURCES}
+                  value={ctx.data.source ?? "mix"}
+                  names={{ music: "karaoke", vocals: "vocals only" }}
+                  onPick={(value) => ctx.callAction("setSource", { value })}
+                />
+              )}
+            </div>
+            {now && (
+              <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2 border-t border-border/50 pt-2.5 text-xs sm:hidden">
+                <button
+                  type="button"
+                  onClick={() => ctx.navigate(now.meta.id)}
+                  className="whitespace-nowrap text-primary hover:underline"
+                >
+                  Open the song
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openWaveform(ctx, now.meta.id)}
+                  className="inline-flex items-center gap-1 whitespace-nowrap text-primary hover:underline"
+                >
+                  <AudioWaveform className="h-3.5 w-3.5" aria-hidden />
+                  Open waveform
+                </button>
+                {!missingLocal && (
+                  <LocalFilePicker
+                    mode="button"
+                    label="Play local files"
+                    disabled={ctx.readOnly}
+                    onDone={(text) => {
+                      ctx.notify({ level: "success", text });
+                    }}
+                    onError={(cause) => {
+                      ctx.reportError(cause);
+                    }}
+                  />
+                )}
+              </div>
+            )}
+          </div>
+          <Links ctx={ctx} />
+        </>
+      )}
     </div>
   );
 }

@@ -485,6 +485,10 @@ export function stereoLevels(n: number, t: number): { left: Levels; right: Level
 export type Palette = readonly [string, string, string];
 
 export const PALETTES = {
+  chlorofil: ["#0E9F6E", "#22D39A", "#B8FDE2"],
+  prism: ["#FF2E97", "#7A5CFF", "#00F5D4"],
+  plasma: ["#FF006E", "#FFBE0B", "#3A86FF"],
+  tropical: ["#00F5A0", "#00D9F5", "#FF4D8D"],
   sunset: ["#FF5C7A", "#FFB43D", "#58E6CF"],
   aurora: ["#7C5CFF", "#3DD6FF", "#7CFFB2"],
   ember: ["#FF3D3D", "#FF8A3D", "#FFE27A"],

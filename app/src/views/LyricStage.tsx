@@ -109,11 +109,12 @@ export function LyricStage({
     const last: number[][] = wordEls.map((row) => row.map(() => -1));
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     let active = -2;
-    let stagger = 45;
-    let anims: Animation[] = [];
+    let stagger = 20;
+    const enterAnims: Animation[] = [];
+    const exitAnims: Animation[] = [];
     let signature = "";
 
-    const place = () => {
+    const place = (instant = false) => {
       const index = clamp(active, 0, lineEls.length - 1);
       const el = lineEls[index];
       if (!el) return;
@@ -121,12 +122,25 @@ export function LyricStage({
       lineEls.forEach((line, at) => {
         const distance = at - index;
         line.style.transitionDelay =
-          distance <= 0 || still
+          instant || distance <= 0 || still
             ? "0ms"
-            : `${String(Math.round(Math.min(distance, 7) * stagger))}ms`;
+            : `${String(Math.round(Math.min(distance, 5) * stagger))}ms`;
         line.style.translate = `0 ${String(y)}px`;
         line.style.setProperty("--d", String(Math.min(6, Math.abs(distance))));
         line.classList.toggle("far", Math.abs(distance) > 10);
+      });
+    };
+
+    const resetWordRow = (index: number) => {
+      const row = wordEls[index];
+      const held = last[index];
+      if (!row) return;
+      row.forEach((el, k) => {
+        if (held) held[k] = -1;
+        el.classList.remove("now", "sung");
+        el.style.removeProperty("--wp");
+        el.style.removeProperty("--lift");
+        el.style.removeProperty("--fx");
       });
     };
 
@@ -135,7 +149,7 @@ export function LyricStage({
       el.classList.toggle("on", at === 0);
       el.classList.toggle("past", false);
     });
-    place();
+    place(true);
 
     const runWords = (index: number, which: "enter" | "exit", time: number) => {
       const { style: now, words: timed } = latest.current;
@@ -143,10 +157,14 @@ export function LyricStage({
       const row = wordEls[index];
       if (still || !motion || !row) return;
       const e = energy();
-      const speed = clamp(0.8 + features.mid * 1.2, 0.8, 1.5);
+      const speed = clamp(0.85 + features.mid * 0.85, 0.85, 1.35);
+      const bucket = which === "enter" ? enterAnims : exitAnims;
       row.forEach((el, k) => {
+        const word = timed[index]?.[k];
+        const start = word?.start ?? time;
+        // Skip dropping already-passed words when seeking into the middle of a line.
+        if (which === "enter" && now.timed !== undefined && time > start + 0.4) return;
         const made = motion(k, e);
-        const start = timed[index]?.[k]?.start ?? time;
         const delay =
           which === "enter" && now.timed !== undefined
             ? Math.max(0, (start - time) * 1000 - now.timed)
@@ -155,16 +173,26 @@ export function LyricStage({
           duration: made.duration / speed,
           delay,
           easing: made.easing ?? SPRING,
-          fill: "backwards",
+          fill: which === "enter" ? "backwards" : "none",
         });
         animation.playbackRate = getPlaybackRate();
-        anims.push(animation);
+        bucket.push(animation);
+        if (which === "exit") {
+          animation.finished
+            .then(() => {
+              const i = exitAnims.indexOf(animation);
+              if (i >= 0) exitAnims.splice(i, 1);
+            })
+            .catch(() => {
+              /* canceled */
+            });
+        }
       });
     };
 
-    const cancel = () => {
-      for (const animation of anims) animation.cancel();
-      anims = [];
+    const cancelList = (list: Animation[]) => {
+      for (const animation of list) animation.cancel();
+      list.length = 0;
     };
 
     let frame = requestAnimationFrame(function tick(ms) {
@@ -179,26 +207,25 @@ export function LyricStage({
       }
       if (index !== active) {
         const previous = active;
+        const jumped = Math.abs(index - previous) > 1;
         active = index;
-        cancel();
+        cancelList(enterAnims);
+        if (jumped) cancelList(exitAnims);
         if (previous >= 0) {
-          wordEls[previous]?.forEach((el, k) => {
-            const row = last[previous];
-            if (row) row[k] = -1;
-            el.classList.remove("now", "sung");
-          });
+          resetWordRow(previous);
           if (index === previous + 1) runWords(previous, "exit", time);
         }
+        if (index >= 0) resetWordRow(index);
         const target = index >= 0 ? index : 0;
         lineEls.forEach((el, at) => {
           el.classList.toggle("on", at === target);
           el.classList.toggle("past", index >= 0 ? at < index : false);
         });
-        const push = clamp(features.bass * 1.3 + features.beat * 0.4, 0, 1);
-        host.style.setProperty("--roll", `${(0.95 - 0.6 * push).toFixed(2)}s`);
-        stagger = 22 + (1 - push) * 40;
+        const push = clamp(features.bass * 1.1 + features.beat * 0.35, 0, 1);
+        host.style.setProperty("--roll", `${(jumped ? 0.42 : 0.72 - 0.28 * push).toFixed(2)}s`);
+        stagger = jumped ? 0 : 12 + (1 - push) * 16;
         signature = "";
-        place();
+        place(jumped);
         if (index >= 0) runWords(index, "enter", time);
       }
       if (index < 0) return;
@@ -226,11 +253,12 @@ export function LyricStage({
         const word = timed[index]?.[k];
         if (!word) return;
         const progress = clamp((time - word.start) / Math.max(0.05, word.end - word.start), 0, 1);
-        const step = Math.round(progress * 100);
+        // 0.5% resolution gives silky gradient sweeps with minimal DOM churn.
+        const step = Math.round(progress * 200);
         const held = last[index];
         if (held && step !== held[k]) {
           held[k] = step;
-          wordEl.style.setProperty("--wp", `${(progress * 112).toFixed(1)}%`);
+          wordEl.style.setProperty("--wp", `${(progress * 104).toFixed(1)}%`);
           wordEl.style.setProperty("--lift", Math.sin(Math.PI * progress).toFixed(3));
           wordEl.classList.toggle("now", progress > 0 && progress < 1);
           wordEl.classList.toggle("sung", progress >= 1);
@@ -249,12 +277,20 @@ export function LyricStage({
         el.style.setProperty("--tone", ramp(now.palette, features.tone));
       }
     });
-    const resize = new ResizeObserver(place);
+    let resizeFrame = 0;
+    const resize = new ResizeObserver(() => {
+      cancelAnimationFrame(resizeFrame);
+      resizeFrame = requestAnimationFrame(() => {
+        place(true);
+      });
+    });
     resize.observe(host);
     return () => {
       cancelAnimationFrame(frame);
+      cancelAnimationFrame(resizeFrame);
       resize.disconnect();
-      cancel();
+      cancelList(enterAnims);
+      cancelList(exitAnims);
       for (const el of lineEls) {
         el.classList.remove("on", "past", "far");
         el.style.translate = "";
@@ -277,6 +313,7 @@ export function LyricStage({
         {
           "--lyr-scale": String(look.scale),
           "--lrc-lo": ramp(look.palette, 0),
+          "--lrc-mid": ramp(look.palette, 0.5),
           "--lrc-hi": ramp(look.palette, 1),
         } as React.CSSProperties
       }
@@ -305,18 +342,19 @@ export function LyricStage({
                 line.text
               ) : (
                 row.map((word, k) => (
-                  <span
-                    key={k}
-                    className="w"
-                    style={
-                      {
-                        "--k": k,
-                        "--wc": ramp(look.palette, row.length > 1 ? k / (row.length - 1) : 0.5),
-                      } as React.CSSProperties
-                    }
-                  >
-                    {word.text}
-                    {k < row.length - 1 ? " " : ""}
+                  <span key={k}>
+                    <span
+                      className="w"
+                      style={
+                        {
+                          "--k": k,
+                          "--wc": ramp(look.palette, row.length > 1 ? k / (row.length - 1) : 0.5),
+                        } as React.CSSProperties
+                      }
+                    >
+                      {word.text}
+                    </span>
+                    {k < row.length - 1 ? " " : ""}
                   </span>
                 ))
               )}

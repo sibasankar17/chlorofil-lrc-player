@@ -475,6 +475,32 @@ export const playerType: CardTypeDef<PlayerData> = {
         result: { band, gain },
       }),
     }),
+    setEqPreset: playerAction({
+      title: "Equaliser preset",
+      description: "Sets all 10 equaliser band gains in dB (-12 to 12) at once.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          gains: {
+            type: "array",
+            items: { type: "number", minimum: -12, maximum: 12 },
+            minItems: 10,
+            maxItems: 10,
+          },
+        },
+        required: ["gains"],
+        additionalProperties: false,
+      },
+      annotations: IDEMPOTENT,
+      audited: false,
+      run: (data, { gains }) => ({
+        data: {
+          ...data,
+          eq: EQ_BANDS.map((_, i) => Math.max(-12, Math.min(12, gains[i] ?? 0))),
+        },
+        result: { applied: true },
+      }),
+    }),
     resetSound: playerAction({
       title: "Reset sound",
       description: "Flattens the equaliser, turns the filter off and sets the speed back to 1.",
@@ -509,7 +535,7 @@ export const playerType: CardTypeDef<PlayerData> = {
     setStage: playerAction({
       title: "Stage option",
       description:
-        "Sets one option of the stage (value as text; true or false for a switch): visual (bars, radial, ridge, spectro, scope, stereo, space3d, fireworks, tunnel, terrain, globe, vortex, helix, constellation, instruments), sparks, palette (sunset, aurora, ember, mono), transition (a lyric transition id, e.g. glide, fall, pop, type, neon, slide), lyricStyle (sheet, three, focus), font (serif, sans, mono), align (left, center, right), scale (0.6 to 1.8), upper, stamps, hud (the visualizer's text).",
+        "Sets a stage option (value as text; true/false for switches): visual, sparks, palette (chlorofil, prism, plasma, tropical, sunset, aurora, ember, mono), transition (id), lyricStyle, font, align, scale (0.6-1.8), upper, stamps, or hud.",
       inputSchema: {
         type: "object",
         properties: {

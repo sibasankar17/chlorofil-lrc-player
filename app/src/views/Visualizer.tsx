@@ -181,10 +181,17 @@ interface Memory {
   disc: HTMLCanvasElement;
   discSize: number;
   discLast: number | null;
+  waterfall?: HTMLCanvasElement;
+  waterfallW?: number;
+  waterfallH?: number;
   sparks: { x: number; y: number; vx: number; vy: number; life: number; r: number; c: string }[];
   ambientDust?: AmbientDust[];
   /** What the scenes of `./scenes3d` keep between frames. */
   scenes?: Scenes;
+  /** Shockwave rings emitted on beats for nebula/kaleido. */
+  rings?: { r: number; life: number; u: number }[];
+  /** Fixed deterministic starfield positions (0..1) so frames allocate nothing. */
+  stars?: { x: number; y: number; s: number; p: number; u: number }[];
 }
 
 function drawRidge(g: G, W: number, H: number, t: number, scene: Scene, memory: Memory): void {
@@ -834,9 +841,793 @@ function drawSpace3D(g: G, W: number, H: number, t: number, scene: Scene, memory
   g.globalAlpha = 1;
 }
 
+/** Botanical radial harmonic petals inspired by ChloroFil: organic layered bloom pulsing with frequency bands. */
+function drawChlorofil(g: G, W: number, H: number, t: number, scene: Scene): void {
+  const n = 48;
+  const L = levels(n, t);
+  const cx = W / 2;
+  const cy = H / 2;
+  const minDim = Math.min(W, H);
+  const baseR = minDim * 0.14;
+  const maxR = minDim * 0.43;
+  const layers = 3;
+  const spin = reduced() ? 0 : t * 0.16;
+
+  // Soft ambient halo
+  const halo = g.createRadialGradient(cx, cy, baseR * 0.3, cx, cy, maxR * 1.12);
+  halo.addColorStop(0, ramp(scene.palette, 0.55));
+  halo.addColorStop(1, "rgba(0,0,0,0)");
+  g.save();
+  g.globalAlpha = 0.08 + features.beat * 0.08;
+  g.fillStyle = halo;
+  g.beginPath();
+  g.arc(cx, cy, maxR * 1.12, 0, Math.PI * 2);
+  g.fill();
+  g.restore();
+
+  // Concentric botanical harmonic rings
+  for (let layer = layers - 1; layer >= 0; layer--) {
+    const k = layer / (layers - 1 || 1);
+    const petals = 6 + layer * 4;
+    const radiusScale = 0.62 + k * 0.38;
+    const rot = spin * (layer % 2 === 0 ? 1 : -0.65) + layer * 0.45;
+    g.beginPath();
+    const steps = 160;
+    for (let i = 0; i <= steps; i++) {
+      const u = i / steps;
+      const angle = u * Math.PI * 2 + rot;
+      const bandIdx = Math.min(n - 1, Math.floor(Math.abs(Math.sin(u * Math.PI * petals)) * (n - 1)));
+      const amp = L.v[bandIdx] ?? 0;
+      const petalWave = Math.pow(0.5 + 0.5 * Math.cos(u * Math.PI * 2 * petals), 1.4);
+      const r = baseR * radiusScale + (maxR - baseR) * radiusScale * (0.28 + petalWave * 0.48) * (0.26 + amp * 0.92 + features.beat * 0.14);
+      const x = cx + Math.cos(angle) * r;
+      const y = cy + Math.sin(angle) * r;
+      if (i === 0) g.moveTo(x, y);
+      else g.lineTo(x, y);
+    }
+    g.closePath();
+    const grad = g.createRadialGradient(cx, cy, baseR * 0.25, cx, cy, maxR);
+    grad.addColorStop(0, ramp(scene.palette, k * 0.4));
+    grad.addColorStop(1, ramp(scene.palette, 0.35 + k * 0.65));
+    g.fillStyle = grad;
+    g.globalAlpha = 0.11 + (1 - k) * 0.08;
+    g.fill();
+    g.strokeStyle = ramp(scene.palette, 0.2 + k * 0.75);
+    g.lineWidth = 1.5 - k * 0.35;
+    g.globalAlpha = 0.72 - k * 0.18;
+    g.stroke();
+  }
+
+  // Delicate radial vein spokes on the inner ring
+  const spokes = 24;
+  g.globalAlpha = 0.35;
+  g.lineWidth = 1;
+  for (let i = 0; i < spokes; i++) {
+    const u = i / spokes;
+    const angle = u * Math.PI * 2 + spin * 0.5;
+    const amp = L.v[Math.floor(u * (n - 1))] ?? 0;
+    const r0 = baseR * 0.55;
+    const r1 = r0 + minDim * (0.04 + amp * 0.16);
+    g.strokeStyle = ramp(scene.palette, u);
+    g.beginPath();
+    g.moveTo(cx + Math.cos(angle) * r0, cy + Math.sin(angle) * r0);
+    g.lineTo(cx + Math.cos(angle) * r1, cy + Math.sin(angle) * r1);
+    g.stroke();
+  }
+
+  // Crisp center nucleus
+  const coreR = baseR * (0.42 + features.bass * 0.16 + features.beat * 0.08);
+  g.globalAlpha = 0.9;
+  g.strokeStyle = ramp(scene.palette, 0.95);
+  g.lineWidth = 1.6;
+  g.beginPath();
+  g.arc(cx, cy, coreR, 0, Math.PI * 2);
+  g.stroke();
+  g.globalAlpha = 0.18;
+  g.fillStyle = ramp(scene.palette, 0.65);
+  g.fill();
+  g.globalAlpha = 1;
+
+  if (scene.hud && minDim > 160) {
+    g.font = MONO;
+    g.fillStyle = scene.muted;
+    g.textAlign = "center";
+    g.globalAlpha = 0.75;
+    g.fillText(
+      `BASS ${Math.round(features.bass * 100)}  ·  MID ${Math.round(features.mid * 100)}  ·  HIGH ${Math.round(features.high * 100)}`,
+      cx,
+      H - 12,
+    );
+    g.globalAlpha = 1;
+  }
+}
+
+/** Layered harmonic silk ribbons flowing across the stage with subtle spectral fill. */
+function drawRibbon(g: G, W: number, H: number, t: number, scene: Scene): void {
+  const n = 48;
+  const L = levels(n, t);
+  const wv = waveform();
+  const layers = 5;
+  const midY = H * 0.5;
+  const ampScale = H * 0.34;
+  const phase = reduced() ? 0 : t * 1.15;
+
+  // Baseline hairline
+  g.fillStyle = scene.rule;
+  g.globalAlpha = 0.45;
+  g.fillRect(0, midY, W, 1);
+
+  for (let layer = 0; layer < layers; layer++) {
+    const k = layer / (layers - 1);
+    const freq = 1.4 + layer * 0.55;
+    const speed = (layer % 2 === 0 ? 1 : -0.8) * (0.6 + k * 0.5);
+    const points = 96;
+
+    g.beginPath();
+    for (let i = 0; i <= points; i++) {
+      const u = i / points;
+      const env = Math.sin(u * Math.PI); // taper edges gracefully
+      const specIdx = Math.min(n - 1, Math.floor(u * (n - 1)));
+      const specVal = L.v[specIdx] ?? 0;
+      const waveIdx = wv.length > 0 ? Math.min(wv.length - 1, Math.floor(u * (wv.length - 1))) : 0;
+      const waveVal = wv.length > 0 ? ((wv[waveIdx] ?? 128) - 128) / 128 : 0;
+      const harmonic =
+        Math.sin(u * Math.PI * 2 * freq + phase * speed + layer * 0.9) * (0.18 + specVal * 0.85) +
+        waveVal * (0.45 - k * 0.15);
+      const y = midY + harmonic * ampScale * (0.45 + 0.55 * env) * (0.55 + k * 0.45);
+      const x = u * W;
+      if (i === 0) g.moveTo(x, y);
+      else g.lineTo(x, y);
+    }
+
+    const grad = g.createLinearGradient(0, 0, W, 0);
+    grad.addColorStop(0, ramp(scene.palette, k * 0.25));
+    grad.addColorStop(0.5, ramp(scene.palette, 0.35 + k * 0.45));
+    grad.addColorStop(1, ramp(scene.palette, Math.min(1, 0.65 + k * 0.35)));
+
+    g.strokeStyle = grad;
+    g.lineWidth = layer === 0 ? 2.4 : 1.5;
+    g.lineJoin = "round";
+    g.globalAlpha = 0.35 + (1 - k) * 0.6;
+    g.stroke();
+
+    // Soft translucent ribbon body toward baseline
+    g.lineTo(W, midY);
+    g.lineTo(0, midY);
+    g.closePath();
+    g.fillStyle = grad;
+    g.globalAlpha = 0.045 + (1 - k) * 0.04;
+    g.fill();
+  }
+  g.globalAlpha = 1;
+}
+
+/** Stereo X–Y Lissajous phase goniometer showing left/right correlation and stereo width. */
+function drawLissajous(g: G, W: number, H: number, _t: number, scene: Scene): void {
+  const { left, right } = stereoWaveforms();
+  const info = stereoInfo();
+  const cx = W / 2;
+  const cy = H / 2;
+  const r = Math.min(W, H) * 0.41;
+
+  // Hairline rotated M/S axes (+45° L, -45° R)
+  g.strokeStyle = scene.rule;
+  g.lineWidth = 1;
+  g.globalAlpha = 0.45;
+  g.beginPath();
+  g.arc(cx, cy, r, 0, Math.PI * 2);
+  g.moveTo(cx - r, cy);
+  g.lineTo(cx + r, cy);
+  g.moveTo(cx, cy - r);
+  g.lineTo(cx, cy + r);
+  const d = r * Math.SQRT1_2;
+  g.moveTo(cx - d, cy - d);
+  g.lineTo(cx + d, cy + d);
+  g.moveTo(cx + d, cy - d);
+  g.lineTo(cx - d, cy + d);
+  g.stroke();
+
+  const len = Math.min(left.length, right.length);
+  if (len > 2) {
+    const grad = g.createLinearGradient(cx - r, cy + r, cx + r, cy - r);
+    grad.addColorStop(0, ramp(scene.palette, 0.1));
+    grad.addColorStop(0.5, ramp(scene.palette, 0.55));
+    grad.addColorStop(1, ramp(scene.palette, 0.95));
+
+    // Faint glow pass
+    g.save();
+    g.globalCompositeOperation = "lighter";
+    g.strokeStyle = grad;
+    g.lineWidth = 3.2;
+    g.globalAlpha = 0.22;
+    g.beginPath();
+    const step = Math.max(1, Math.floor(len / 512));
+    for (let i = 0; i < len; i += step) {
+      const l = ((left[i] ?? 128) - 128) / 128;
+      const rr = ((right[i] ?? 128) - 128) / 128;
+      // Rotate 45° so mono sits vertically along M axis, stereo spreads horizontally along S axis
+      const x = cx + (rr - l) * Math.SQRT1_2 * r * 1.35;
+      const y = cy - (l + rr) * Math.SQRT1_2 * r * 1.35;
+      if (i === 0) g.moveTo(x, y);
+      else g.lineTo(x, y);
+    }
+    g.stroke();
+    g.restore();
+
+    // Crisp trace pass
+    g.strokeStyle = grad;
+    g.lineWidth = 1.4;
+    g.globalAlpha = 0.95;
+    g.stroke();
+  }
+
+  if (scene.hud && Math.min(W, H) > 150) {
+    g.font = MONO;
+    g.fillStyle = scene.muted;
+    g.globalAlpha = 0.8;
+    g.textAlign = "center";
+    g.fillText("M", cx, cy - r - 6);
+    g.fillText("S", cx + r + 10, cy + 3);
+    g.textAlign = "left";
+    g.fillText("L", cx - d - 10, cy - d - 4);
+    g.textAlign = "right";
+    g.fillText("R", cx + d + 10, cy - d - 4);
+    g.textAlign = "center";
+    g.fillText(`WIDTH ${Math.round(info.width * 100)}%`, cx, H - 10);
+    g.globalAlpha = 1;
+  }
+}
+
+/** Scrolling horizontal spectral waterfall heatmap showing frequencies over recent time. */
+function drawWaterfall(g: G, W: number, H: number, t: number, scene: Scene, memory: Memory): void {
+  const n = 72;
+  const L = levels(n, t);
+  const wInt = Math.max(64, Math.floor(W));
+  const hInt = Math.max(64, Math.floor(H));
+  memory.waterfall ??= document.createElement("canvas");
+  if (memory.waterfallW !== wInt || memory.waterfallH !== hInt) {
+    memory.waterfall.width = wInt;
+    memory.waterfall.height = hInt;
+    memory.waterfallW = wInt;
+    memory.waterfallH = hInt;
+  }
+  const wg = memory.waterfall.getContext("2d");
+  if (!wg) return;
+
+  // Shift existing spectrum left by 2px and paint newest column at the right edge.
+  const shift = reduced() ? 0 : 2;
+  if (shift > 0) {
+    wg.drawImage(memory.waterfall, -shift, 0);
+  }
+  wg.clearRect(wInt - Math.max(2, shift), 0, Math.max(2, shift), hInt);
+
+  const rowH = hInt / n;
+  for (let i = 0; i < n; i++) {
+    const val = L.v[i] ?? 0;
+    const y = hInt - (i + 1) * rowH;
+    const alpha = Math.min(1, Math.pow(val, 1.15) * 1.1);
+    wg.fillStyle = ramp(scene.palette, clamp(val * 1.05, 0, 1));
+    wg.globalAlpha = alpha;
+    wg.fillRect(wInt - Math.max(2, shift), y, Math.max(2, shift), Math.ceil(rowH));
+  }
+  wg.globalAlpha = 1;
+
+  g.drawImage(memory.waterfall, 0, 0, W, H);
+
+  // Subtle frequency axis ticks
+  if (scene.hud && H > 140) {
+    g.font = MONO;
+    g.fillStyle = scene.muted;
+    g.textAlign = "left";
+    g.globalAlpha = 0.78;
+    for (const [f, label] of [
+      [60, "60 Hz"],
+      [250, "250"],
+      [1000, "1k"],
+      [4000, "4k"],
+      [12000, "12k"],
+    ] as const) {
+      const frac = Math.log(f / 32) / Math.log(500);
+      const y = H - frac * H;
+      g.fillRect(0, y, 6, 1);
+      g.fillText(label, 10, Math.max(10, Math.min(H - 4, y + 3)));
+    }
+    g.globalAlpha = 1;
+  }
+}
+
+/** Deterministic lightweight starfield shared by aurora, nebula, and synthwave. */
+function ensureStars(memory: Memory): readonly { x: number; y: number; s: number; p: number; u: number }[] {
+  if (memory.stars) return memory.stars;
+  const list: { x: number; y: number; s: number; p: number; u: number }[] = [];
+  for (let i = 0; i < 64; i++) {
+    const a = Math.sin(i * 12.9898) * 43758.5453;
+    const b = Math.sin(i * 78.233 + 1.3) * 24634.6345;
+    const c = Math.sin(i * 39.425 + 4.7) * 19283.4712;
+    list.push({
+      x: a - Math.floor(a),
+      y: b - Math.floor(b),
+      s: 0.7 + (c - Math.floor(c)) * 1.9,
+      p: i * 1.37,
+      u: (i % 16) / 15,
+    });
+  }
+  memory.stars = list;
+  return list;
+}
+
+/** Luminous multi-curtain aurora borealis waving dynamically to the spectrum with shimmering stars. */
+function drawAurora(g: G, W: number, H: number, t: number, scene: Scene, memory: Memory): void {
+  const n = 48;
+  const L = levels(n, t);
+  const phase = reduced() ? 0 : t;
+  const stars = ensureStars(memory);
+
+  // Atmospheric deep glow backdrop
+  const bg = g.createRadialGradient(W * 0.5, H * 0.36, 0, W * 0.5, H * 0.42, Math.max(W, H) * 0.75);
+  bg.addColorStop(0, ramp(scene.palette, 0.5));
+  bg.addColorStop(0.45, ramp(scene.palette, 0.1));
+  bg.addColorStop(1, "rgba(0,0,0,0)");
+  g.save();
+  g.globalAlpha = 0.18 + features.bass * 0.14 + features.beat * 0.08;
+  g.fillStyle = bg;
+  g.fillRect(0, 0, W, H);
+  g.restore();
+
+  // Twinkling starlight
+  g.save();
+  g.globalCompositeOperation = "lighter";
+  for (const star of stars) {
+    const twinkle = 0.35 + 0.65 * Math.pow(0.5 + 0.5 * Math.sin(phase * 1.8 + star.p), 2);
+    const boost = 1 + features.high * 0.9;
+    g.globalAlpha = Math.min(1, twinkle * (0.28 + features.high * 0.42));
+    g.fillStyle = ramp(scene.palette, star.u);
+    g.beginPath();
+    g.arc(star.x * W, star.y * H * 0.78, star.s * (0.85 + 0.25 * boost), 0, Math.PI * 2);
+    g.fill();
+  }
+
+  // Sweeping northern-lights curtains
+  const curtains = 4;
+  const steps = 64;
+  for (let c = 0; c < curtains; c++) {
+    const k = c / (curtains - 1);
+    const baseY = H * (0.24 + k * 0.36);
+    const curtainH = H * (0.28 + (1 - k) * 0.18 + features.bass * 0.1);
+    const colorU = (k * 0.85 + Math.sin(phase * 0.22 + c) * 0.12 + 1) % 1;
+
+    g.beginPath();
+    for (let i = 0; i <= steps; i++) {
+      const u = i / steps;
+      const band = L.v[Math.min(n - 1, Math.floor(u * (n - 1)))] ?? 0;
+      const wave =
+        Math.sin(u * Math.PI * (2.2 + c * 0.55) + phase * (0.55 + k * 0.28) + c * 1.4) * H * 0.08 +
+        Math.cos(u * Math.PI * 4.5 - phase * 0.35 + c) * H * 0.028 * (1 + band * 1.8);
+      const y = baseY + wave - band * H * 0.14;
+      if (i === 0) g.moveTo(u * W, y);
+      else g.lineTo(u * W, y);
+    }
+
+    const strokeGrad = g.createLinearGradient(0, 0, W, 0);
+    strokeGrad.addColorStop(0, ramp(scene.palette, colorU));
+    strokeGrad.addColorStop(0.5, ramp(scene.palette, (colorU + 0.45) % 1));
+    strokeGrad.addColorStop(1, ramp(scene.palette, (colorU + 0.82) % 1));
+
+    // Luminous rim crest
+    g.strokeStyle = strokeGrad;
+    g.lineWidth = 2.6 + features.beat * 1.6;
+    g.globalAlpha = 0.65 - k * 0.12;
+    g.stroke();
+
+    // Vertical ribbon fade below crest
+    g.lineTo(W, baseY + curtainH);
+    g.lineTo(0, baseY + curtainH);
+    g.closePath();
+
+    const fillGrad = g.createLinearGradient(0, baseY - H * 0.14, 0, baseY + curtainH);
+    fillGrad.addColorStop(0, ramp(scene.palette, (colorU + 0.35) % 1));
+    fillGrad.addColorStop(0.42, ramp(scene.palette, colorU));
+    fillGrad.addColorStop(1, "rgba(0,0,0,0)");
+    g.fillStyle = fillGrad;
+    g.globalAlpha = 0.3 + (1 - k) * 0.14 + features.mid * 0.16;
+    g.fill();
+  }
+
+  // Rising vertical aurora rays
+  const rays = 28;
+  for (let i = 0; i < rays; i++) {
+    const u = (i + 0.5) / rays;
+    const band = L.v[Math.min(n - 1, Math.floor(u * (n - 1)))] ?? 0;
+    const x = u * W + Math.sin(phase * 0.4 + i) * 14;
+    const top = H * (0.08 + 0.14 * Math.sin(phase * 0.5 + i * 0.7));
+    const bot = top + H * (0.35 + band * 0.42);
+    const rg = g.createLinearGradient(x, top, x, bot);
+    rg.addColorStop(0, "rgba(0,0,0,0)");
+    rg.addColorStop(0.35, ramp(scene.palette, u));
+    rg.addColorStop(1, "rgba(0,0,0,0)");
+    g.fillStyle = rg;
+    g.globalAlpha = 0.08 + band * 0.28 + features.beat * 0.06;
+    g.fillRect(x - 1.5, top, 3 + band * 4, bot - top);
+  }
+  g.restore();
+
+  if (scene.hud && Math.min(W, H) > 160) {
+    g.font = MONO;
+    g.fillStyle = scene.muted;
+    g.textAlign = "center";
+    g.globalAlpha = 0.75;
+    g.fillText(
+      `AURORA  ·  LOW ${Math.round(features.bass * 100)}  MID ${Math.round(features.mid * 100)}  HIGH ${Math.round(features.high * 100)}`,
+      W / 2,
+      H - 12,
+    );
+    g.globalAlpha = 1;
+  }
+}
+
+/** Hypnotic 8-fold radial kaleidoscope mandala with glowing frequency arcs and diamond shards. */
+function drawKaleido(g: G, W: number, H: number, t: number, scene: Scene, memory: Memory): void {
+  const n = 36;
+  const L = levels(n, t);
+  const cx = W / 2;
+  const cy = H / 2;
+  const minDim = Math.min(W, H);
+  const maxR = minDim * 0.46;
+  const phase = reduced() ? 0 : t;
+  const slices = 8;
+  const angleStep = (Math.PI * 2) / slices;
+
+  // Beat shockwave rings
+  const rings = (memory.rings ??= []);
+  if (features.hit && !reduced()) {
+    rings.push({ r: maxR * 0.1, life: 1, u: (phase * 0.35) % 1 });
+    if (rings.length > 6) rings.shift();
+  }
+
+  g.save();
+  g.globalCompositeOperation = "lighter";
+
+  // Vibrant core bloom
+  const bloom = g.createRadialGradient(cx, cy, 0, cx, cy, maxR * 1.1);
+  bloom.addColorStop(0, ramp(scene.palette, 0.95));
+  bloom.addColorStop(0.28, ramp(scene.palette, 0.52));
+  bloom.addColorStop(0.65, ramp(scene.palette, 0.08));
+  bloom.addColorStop(1, "rgba(0,0,0,0)");
+  g.globalAlpha = 0.24 + features.bass * 0.22 + features.beat * 0.18;
+  g.fillStyle = bloom;
+  g.beginPath();
+  g.arc(cx, cy, maxR * 1.1, 0, Math.PI * 2);
+  g.fill();
+
+  // Symmetric mandala wedges
+  g.translate(cx, cy);
+  g.rotate(phase * 0.22);
+
+  for (let s = 0; s < slices; s++) {
+    g.save();
+    g.rotate(s * angleStep);
+    for (const mirror of [1, -1] as const) {
+      g.save();
+      g.scale(1, mirror);
+
+      // Layered glowing ribbons inside wedge
+      for (let i = 0; i < 6; i++) {
+        const u = i / 5;
+        const band = L.v[Math.min(n - 1, Math.floor(u * (n - 1)))] ?? 0;
+        const r0 = maxR * (0.12 + u * 0.58) * (1 + features.beat * 0.08);
+        const r1 = r0 + maxR * (0.08 + band * 0.22);
+        const spread = angleStep * (0.18 + 0.28 * Math.sin(phase * 0.8 + i * 0.9));
+
+        g.beginPath();
+        g.moveTo(Math.cos(0) * r0, 0);
+        g.quadraticCurveTo(
+          Math.cos(spread * 0.7) * (r0 + r1) * 0.52,
+          Math.sin(spread * 0.7) * (r0 + r1) * 0.52,
+          Math.cos(spread) * r1,
+          Math.sin(spread) * r1,
+        );
+        g.quadraticCurveTo(
+          Math.cos(spread * 0.25) * r1 * 0.92,
+          Math.sin(spread * 0.25) * r1 * 0.35,
+          Math.cos(0) * r0,
+          0,
+        );
+        g.closePath();
+
+        const color = ramp(scene.palette, (u * 0.8 + phase * 0.08 + s * 0.06) % 1);
+        g.fillStyle = color;
+        g.globalAlpha = 0.16 + band * 0.34;
+        g.fill();
+        g.strokeStyle = color;
+        g.lineWidth = 1.6 + band * 1.4;
+        g.globalAlpha = 0.6 + band * 0.35;
+        g.stroke();
+      }
+
+      // Luminous outer diamond shard
+      const hi = L.v[Math.min(n - 1, 24)] ?? 0;
+      const tipR = maxR * (0.72 + hi * 0.26 + features.beat * 0.06);
+      const midR = tipR - maxR * 0.16;
+      const a = angleStep * 0.24;
+      g.beginPath();
+      g.moveTo(Math.cos(0) * midR, 0);
+      g.lineTo(Math.cos(a) * (midR + tipR) * 0.5, Math.sin(a) * (midR + tipR) * 0.5);
+      g.lineTo(Math.cos(0) * tipR, 0);
+      g.lineTo(Math.cos(a * 0.1) * (midR + tipR) * 0.5, -Math.sin(a * 0.1) * 6);
+      g.closePath();
+      g.fillStyle = ramp(scene.palette, 0.88);
+      g.globalAlpha = 0.32 + hi * 0.55;
+      g.fill();
+
+      g.restore();
+    }
+    g.restore();
+  }
+
+  // Center jewel core
+  const coreR = maxR * (0.09 + features.bass * 0.08 + features.beat * 0.06);
+  g.globalAlpha = 0.9;
+  g.fillStyle = ramp(scene.palette, 0.95);
+  g.beginPath();
+  g.arc(0, 0, coreR, 0, Math.PI * 2);
+  g.fill();
+
+  g.restore();
+
+  // Render expanding beat shockwaves
+  g.save();
+  g.globalCompositeOperation = "lighter";
+  for (let i = rings.length - 1; i >= 0; i--) {
+    const ring = rings[i];
+    if (!ring) continue;
+    ring.r += maxR * 0.018;
+    ring.life -= 0.025;
+    if (ring.life <= 0) {
+      rings.splice(i, 1);
+      continue;
+    }
+    g.strokeStyle = ramp(scene.palette, ring.u);
+    g.lineWidth = 2.5 * ring.life;
+    g.globalAlpha = ring.life * 0.65;
+    g.beginPath();
+    g.arc(cx, cy, ring.r, 0, Math.PI * 2);
+    g.stroke();
+  }
+  g.restore();
+}
+
+/** Audio-reactive cosmic nebula with volumetric additive clouds, orbital filaments, and beat pulse. */
+function drawNebula(g: G, W: number, H: number, t: number, scene: Scene, memory: Memory): void {
+  const n = 48;
+  const L = levels(n, t);
+  const wv = waveform();
+  const phase = reduced() ? 0 : t;
+  const minDim = Math.min(W, H);
+  const cx = W / 2;
+  const cy = H / 2;
+  const stars = ensureStars(memory);
+
+  g.save();
+  g.globalCompositeOperation = "lighter";
+
+  // Volumetric drifting gas clouds spanning the palette
+  const clouds = 7;
+  for (let i = 0; i < clouds; i++) {
+    const k = i / (clouds - 1);
+    const band = L.v[Math.min(n - 1, Math.floor(k * (n - 1)))] ?? 0;
+    const orbit = minDim * (0.14 + 0.16 * Math.sin(phase * 0.27 + i * 1.4));
+    const x = cx + Math.cos(phase * (0.18 + k * 0.14) + i * 1.9) * orbit * 1.35;
+    const y = cy + Math.sin(phase * (0.22 - k * 0.09) + i * 2.3) * orbit * 0.8;
+    const r = minDim * (0.28 + band * 0.24 + features.bass * 0.14);
+    const grad = g.createRadialGradient(x, y, 0, x, y, r);
+    const c1 = ramp(scene.palette, (k + phase * 0.03) % 1);
+    const c2 = ramp(scene.palette, (k + 0.35 + phase * 0.03) % 1);
+    grad.addColorStop(0, c1);
+    grad.addColorStop(0.45, c2);
+    grad.addColorStop(1, "rgba(0,0,0,0)");
+    g.globalAlpha = 0.17 + band * 0.22 + features.beat * 0.06;
+    g.fillStyle = grad;
+    g.beginPath();
+    g.arc(x, y, r, 0, Math.PI * 2);
+    g.fill();
+  }
+
+  // Orbital waveform energy rings
+  for (let ring = 0; ring < 3; ring++) {
+    const rk = ring / 2;
+    const baseR = minDim * (0.18 + rk * 0.11 + features.bass * 0.05);
+    g.beginPath();
+    const segs = 128;
+    for (let i = 0; i <= segs; i++) {
+      const u = i / segs;
+      const angle = u * Math.PI * 2 + phase * (0.3 + ring * 0.18) * (ring % 2 === 0 ? 1 : -1);
+      const spec = L.v[Math.min(n - 1, Math.floor(u * (n - 1)))] ?? 0;
+      const wIdx = wv.length > 0 ? Math.min(wv.length - 1, Math.floor(u * (wv.length - 1))) : 0;
+      const wVal = wv.length > 0 ? ((wv[wIdx] ?? 128) - 128) / 128 : 0;
+      const wobble = Math.sin(angle * (3 + ring * 2) + phase * 1.6) * minDim * 0.025;
+      const r = baseR + wobble + spec * minDim * 0.11 + wVal * minDim * 0.045;
+      const x = cx + Math.cos(angle) * r;
+      const y = cy + Math.sin(angle) * r * 0.72;
+      if (i === 0) g.moveTo(x, y);
+      else g.lineTo(x, y);
+    }
+    g.closePath();
+    g.strokeStyle = ramp(scene.palette, rk * 0.8 + 0.1);
+    g.lineWidth = 2.2 - rk * 0.5 + features.beat * 1.1;
+    g.globalAlpha = 0.55 - rk * 0.12 + features.mid * 0.25;
+    g.stroke();
+  }
+
+  // Luminous starfield sparkle
+  for (const star of stars) {
+    const twinkle = 0.3 + 0.7 * Math.pow(0.5 + 0.5 * Math.sin(phase * 2.4 + star.p), 2);
+    g.globalAlpha = twinkle * (0.35 + features.high * 0.55);
+    g.fillStyle = ramp(scene.palette, star.u);
+    g.beginPath();
+    g.arc(star.x * W, star.y * H, star.s * (0.8 + features.high * 0.8), 0, Math.PI * 2);
+    g.fill();
+  }
+
+  // Radiant central pulsar
+  const pulseR = minDim * (0.045 + features.bass * 0.055 + features.beat * 0.06);
+  const core = g.createRadialGradient(cx, cy, 0, cx, cy, pulseR * 3);
+  core.addColorStop(0, "#ffffff");
+  core.addColorStop(0.28, ramp(scene.palette, 0.9));
+  core.addColorStop(0.65, ramp(scene.palette, 0.45));
+  core.addColorStop(1, "rgba(0,0,0,0)");
+  g.globalAlpha = 0.72 + features.beat * 0.28;
+  g.fillStyle = core;
+  g.beginPath();
+  g.arc(cx, cy, pulseR * 3, 0, Math.PI * 2);
+  g.fill();
+
+  g.restore();
+}
+
+/** Retro-futuristic neon synthwave horizon with banded sun, reactive mountains, and scrolling grid. */
+function drawSynthwave(g: G, W: number, H: number, t: number, scene: Scene): void {
+  const n = 48;
+  const L = levels(n, t);
+  const phase = reduced() ? 0 : t;
+  const horizonY = H * 0.56;
+  const cx = W / 2;
+  const sunR = Math.min(W, H) * (0.21 + features.bass * 0.03 + features.beat * 0.025);
+
+  // Horizon sky glow
+  const sky = g.createLinearGradient(0, 0, 0, horizonY);
+  sky.addColorStop(0, "rgba(0,0,0,0)");
+  sky.addColorStop(0.55, ramp(scene.palette, 0.15));
+  sky.addColorStop(1, ramp(scene.palette, 0.85));
+  g.save();
+  g.globalAlpha = 0.28 + features.bass * 0.16;
+  g.fillStyle = sky;
+  g.fillRect(0, 0, W, horizonY);
+  g.restore();
+
+  // Glowing banded synthwave sun
+  g.save();
+  g.globalCompositeOperation = "lighter";
+  const sunGlow = g.createRadialGradient(cx, horizonY - sunR * 0.15, sunR * 0.2, cx, horizonY - sunR * 0.15, sunR * 1.9);
+  sunGlow.addColorStop(0, ramp(scene.palette, 0.8));
+  sunGlow.addColorStop(0.4, ramp(scene.palette, 0.35));
+  sunGlow.addColorStop(1, "rgba(0,0,0,0)");
+  g.globalAlpha = 0.42 + features.beat * 0.22;
+  g.fillStyle = sunGlow;
+  g.beginPath();
+  g.arc(cx, horizonY - sunR * 0.15, sunR * 1.9, 0, Math.PI * 2);
+  g.fill();
+  g.restore();
+
+  g.save();
+  g.beginPath();
+  g.arc(cx, horizonY - sunR * 0.15, sunR, 0, Math.PI * 2);
+  g.clip();
+  const sunGrad = g.createLinearGradient(cx, horizonY - sunR * 1.15, cx, horizonY + sunR * 0.6);
+  sunGrad.addColorStop(0, ramp(scene.palette, 0.98));
+  sunGrad.addColorStop(0.55, ramp(scene.palette, 0.52));
+  sunGrad.addColorStop(1, ramp(scene.palette, 0.05));
+  g.fillStyle = sunGrad;
+  g.fillRect(cx - sunR, horizonY - sunR * 1.2, sunR * 2, sunR * 2);
+  // Classic horizontal sun scanline cutouts near horizon
+  g.fillStyle = "#09090b";
+  for (let i = 0; i < 6; i++) {
+    const k = i / 5;
+    const stripeY = horizonY - sunR * (0.02 + k * 0.58) + ((phase * 14) % 10) * 0.6;
+    const stripeH = Math.max(1.5, (1 - k) * sunR * 0.065);
+    g.globalAlpha = 0.72;
+    g.fillRect(cx - sunR, stripeY, sunR * 2, stripeH);
+  }
+  g.restore();
+
+  // Audio-reactive neon mountain silhouette along the horizon
+  g.save();
+  g.beginPath();
+  g.moveTo(0, horizonY);
+  const peaks = 44;
+  for (let i = 0; i <= peaks; i++) {
+    const u = i / peaks;
+    const distFromCenter = Math.abs(u - 0.5) * 2;
+    const band = L.v[Math.min(n - 1, Math.floor(distFromCenter * (n - 1)))] ?? 0;
+    const ridge = Math.pow(distFromCenter, 1.15) * H * 0.14 * (0.45 + 0.55 * Math.sin(i * 1.9 + 0.5));
+    const lift = band * H * 0.18 * (0.35 + distFromCenter * 0.65);
+    g.lineTo(u * W, horizonY - ridge - lift);
+  }
+  g.lineTo(W, horizonY);
+  g.closePath();
+  g.fillStyle = "#09090b";
+  g.fill();
+  g.strokeStyle = ramp(scene.palette, 0.92);
+  g.lineWidth = 2;
+  g.globalAlpha = 0.9;
+  g.stroke();
+  g.restore();
+
+  // Scrolling neon perspective floor grid
+  const groundH = H - horizonY;
+  g.save();
+  g.globalCompositeOperation = "lighter";
+
+  // Floor atmospheric wash
+  const floorWash = g.createLinearGradient(0, horizonY, 0, H);
+  floorWash.addColorStop(0, ramp(scene.palette, 0.45));
+  floorWash.addColorStop(0.3, ramp(scene.palette, 0.12));
+  floorWash.addColorStop(1, "rgba(0,0,0,0)");
+  g.globalAlpha = 0.25 + features.bass * 0.16;
+  g.fillStyle = floorWash;
+  g.fillRect(0, horizonY, W, groundH);
+
+  // Perspective vertical rays
+  const cols = 18;
+  g.strokeStyle = ramp(scene.palette, 0.65);
+  g.lineWidth = 1.3;
+  for (let i = -cols; i <= cols; i++) {
+    const spread = i / 8;
+    g.globalAlpha = Math.max(0.12, 0.65 - Math.abs(i) / (cols * 1.4));
+    g.beginPath();
+    g.moveTo(cx + spread * W * 0.04, horizonY);
+    g.lineTo(cx + spread * W * 0.68, H);
+    g.stroke();
+  }
+
+  // Scrolling horizontal depth lines
+  const rows = 14;
+  const scroll = (phase * (0.65 + features.bass * 0.55)) % 1;
+  for (let i = 0; i < rows; i++) {
+    const z = (i + scroll) / rows;
+    const p = z * z;
+    const y = horizonY + p * groundH;
+    g.strokeStyle = ramp(scene.palette, 0.2 + p * 0.78);
+    g.lineWidth = 0.9 + p * 2.2;
+    g.globalAlpha = Math.min(1, 0.16 + p * 0.8 + features.beat * 0.12);
+    g.beginPath();
+    g.moveTo(0, y);
+    g.lineTo(W, y);
+    g.stroke();
+  }
+
+  // Radiant horizon laser line
+  g.strokeStyle = ramp(scene.palette, 0.95);
+  g.lineWidth = 2.4 + features.beat * 1.8;
+  g.globalAlpha = 0.95;
+  g.beginPath();
+  g.moveTo(0, horizonY);
+  g.lineTo(W, horizonY);
+  g.stroke();
+
+  g.restore();
+}
+
 const DRAW: Record<Visual, (g: G, W: number, H: number, t: number, s: Scene, m: Memory) => void> = {
   bars: drawBars,
   radial: drawRadial,
+  chlorofil: drawChlorofil,
+  aurora: drawAurora,
+  kaleido: drawKaleido,
+  nebula: drawNebula,
+  synthwave: drawSynthwave,
+  ribbon: drawRibbon,
+  lissajous: drawLissajous,
+  waterfall: drawWaterfall,
   ridge: drawRidge,
   spectro: drawSpectro,
   scope: drawScope,

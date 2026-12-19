@@ -23,6 +23,14 @@ export type Source = (typeof SOURCES)[number];
 export const VISUALS = [
   "bars",
   "radial",
+  "chlorofil",
+  "aurora",
+  "kaleido",
+  "nebula",
+  "synthwave",
+  "ribbon",
+  "lissajous",
+  "waterfall",
   "ridge",
   "spectro",
   "scope",
@@ -38,6 +46,32 @@ export const VISUALS = [
   "instruments",
 ] as const;
 export type Visual = (typeof VISUALS)[number];
+
+/** Visual modes grouped cleanly for the Stage picker. */
+export const VISUAL_GROUPS = [
+  { id: "2d", label: "2D", modes: ["bars", "radial", "chlorofil", "aurora", "kaleido", "nebula", "ribbon", "ridge", "waterfall", "spectro", "scope"] },
+  { id: "spatial", label: "Stereo", modes: ["lissajous", "stereo", "space3d"] },
+  { id: "3d", label: "3D", modes: ["synthwave", "fireworks", "tunnel", "terrain", "globe", "vortex", "helix", "constellation", "instruments"] },
+] as const satisfies readonly { readonly id: string; readonly label: string; readonly modes: readonly Visual[] }[];
+
+/** Playback speed quick presets. */
+export const SPEED_PRESETS = [0.75, 1, 1.25, 1.5] as const;
+
+/** Ten-band equaliser presets (dB gains corresponding to EQ_BANDS). */
+export interface EqPreset {
+  readonly id: string;
+  readonly label: string;
+  readonly gains: readonly [number, number, number, number, number, number, number, number, number, number];
+}
+
+export const EQ_PRESETS: readonly EqPreset[] = [
+  { id: "flat", label: "Flat", gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+  { id: "bass", label: "Bass boost", gains: [6, 5, 4, 2, 0, 0, 0, 1, 2, 2] },
+  { id: "vocal", label: "Vocal focus", gains: [-2, -2, -1, 1, 3, 4, 4, 2, 0, -1] },
+  { id: "acoustic", label: "Acoustic", gains: [3, 2, 1, 0, 1, 1, 2, 3, 2, 1] },
+  { id: "electronic", label: "Electronic", gains: [5, 4, 1, 0, -1, 1, 2, 4, 5, 4] },
+  { id: "latenight", label: "Late night", gains: [-3, -2, 0, 1, 2, 2, 1, -1, -2, -3] },
+];
 
 /** How many lines the lyric stage shows around the sung one: all of them, three, or it alone. */
 export const LYRIC_STYLES = ["sheet", "three", "focus"] as const;
@@ -68,7 +102,16 @@ export function filterOf(data: { readonly filter?: unknown }): FilterState {
 }
 
 /** The transitions' ids, as the player's options take them (`../lyrics/transitions` holds the styles). */
-export const PALETTES_IDS = ["sunset", "aurora", "ember", "mono"] as const;
+export const PALETTES_IDS = [
+  "chlorofil",
+  "prism",
+  "plasma",
+  "tropical",
+  "sunset",
+  "aurora",
+  "ember",
+  "mono",
+] as const;
 export type PaletteName = (typeof PALETTES_IDS)[number];
 
 /**

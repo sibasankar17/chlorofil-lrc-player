@@ -1,6 +1,8 @@
+import { join } from "node:path";
+
 export default {
   plugins: {
-    tailwindcss: {},
+    tailwindcss: { config: join(import.meta.dirname, "tailwind.config.js") },
     autoprefixer: {},
   },
 };

@@ -1,0 +1,18 @@
+{
+  "name": "lrc-cards-workspace",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "app"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node server.mjs",
+    "build": "npm run build --workspace=lrc-cards",
+    "start": "NODE_ENV=production node server.mjs",
+    "lint": "npm run lint --workspace=lrc-cards",
+    "check": "npm run check --workspace=lrc-cards"
+  }
+}

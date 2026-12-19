@@ -5,11 +5,25 @@
 >
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>LRC Cards</title>
-    <link rel="icon" href="/lrc/icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <meta name="theme-color" content="#09090b" />
     <script>
+      window.addEventListener(
+        "error",
+        function (e) {
+          if (
+            e &&
+            typeof e.message === "string" &&
+            e.message.indexOf("ResizeObserver loop") === 0
+          ) {
+            e.stopImmediatePropagation();
+            e.preventDefault();
+          }
+        },
+        true,
+      );
       try {
         if (JSON.parse(localStorage.getItem("lrc-cards:workspace")).ui.theme === "light") {
           document.documentElement.classList.remove("dark");

@@ -116,7 +116,7 @@ export function Slider({
         onChange={(event) => {
           onChange(Number(event.target.value));
         }}
-        className="h-1 w-36 cursor-pointer accent-primary"
+        className="h-1.5 w-28 cursor-pointer accent-primary sm:h-1 sm:w-36"
       />
       <span className="w-14 text-right text-xs tabular-nums text-muted-foreground">
         {value > 0 && min < 0 ? "+" : ""}

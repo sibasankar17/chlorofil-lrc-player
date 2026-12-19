@@ -25,18 +25,7 @@ async function check(id, run) {
         .catch(() => []);
       console.log(`      buttons: ${names.join(" | ")}`);
     }
-    if (results.filter((r) => !r.ok).length === 1) {
-      const btns = await stage
-        .locator("button")
-        .evaluateAll((els) => els.map((e) => e.ariaLabel || e.textContent || ""))
-        .catch(() => []);
-      console.log(`      url: ${page.url()} | buttons: ${btns.slice(0, 20).join(" | ")}`);
-    }
-    const lines = String(error?.message ?? error).split("\n");
-    const msg = lines.slice(0, 4).join(" | ");
-    const stack = String(error?.stack ?? "").split("\n");
-    const loc = stack.find((l) => l.includes("run.mjs"));
-    console.log(`FAIL  ${id}  — ${msg}${loc ? ` (${loc.trim()})` : ""}`);
+    console.log(`FAIL  ${id}  — ${String(error?.message ?? error).split("\n")[0]}`);
   }
 }
 
@@ -205,7 +194,7 @@ await check("lyrics: a song has a lyrics card; pasted lyrics become its line car
   await open("Library");
   await open("First Light");
   await stage.getByRole("table").getByText("Morning Song", { exact: true }).click();
-  await stage.getByRole("button", { name: "Lyrics", exact: true }).click();
+  await stage.getByRole("button", { name: "Add lyrics" }).click();
   await stage.getByLabel("Lyrics text").waitFor({ timeout: 10000 });
   await stage.getByLabel("Lyrics text").fill("first line here\nsecond line here\nthird line here");
   await stage.getByRole("button", { name: "Add as lines" }).click();
@@ -215,18 +204,15 @@ await check("lyrics: a song has a lyrics card; pasted lyrics become its line car
 await check(
   "lyrics: Stamp times the chosen line at the playhead and chooses the next",
   async () => {
-    const lineBar = stage.locator("#lyrics-line");
-    const stampBtn = lineBar.getByRole("button", { name: /^Stamp = now/ });
-    if (await stampBtn.isDisabled()) {
-      await stage.getByRole("button", { name: "Play (Space)" }).click();
-    }
-    await stampBtn.click();
-    await stage.getByText("1 / 3 lines timed").waitFor({ timeout: 10000 });
-    await lineBar.getByText("2 / 3", { exact: true }).waitFor({ timeout: 5000 });
-    await page.keyboard.press("l");
-    await stage.getByText("2 / 3 lines timed").waitFor({ timeout: 10000 });
-    await lineBar.getByText("3 / 3", { exact: true }).waitFor({ timeout: 5000 });
-    await stampBtn.click();
+    await stage.getByRole("button", { name: "Stamp line 1" }).click();
+    await stage.getByText("1 / 3 timed").waitFor({ timeout: 10000 });
+    await stage.getByRole("button", { name: "Stamp line 2" }).waitFor({ timeout: 5000 });
+    await page.keyboard.press("Enter");
+    await stage.getByText("2 / 3 timed").waitFor({ timeout: 10000 });
+    await stage.getByRole("button", { name: "Stamp line 3" }).click();
+    await stage.getByText("3 / 3 timed").waitFor({ timeout: 10000 });
+    await stage.getByRole("button", { name: "A tenth of a second later" }).click();
+    await stage.getByRole("button", { name: "Save stamps" }).first().click();
     await stage.getByText("3 / 3 lines timed").waitFor({ timeout: 10000 });
     await shot("sync");
   },
@@ -237,21 +223,19 @@ await check("lyrics: a time typed into the table stamps the line", async () => {
   const cell = stage.getByRole("grid").getByRole("textbox").first();
   await cell.fill("0:01.5");
   await cell.press("Tab");
-  const linesPanel = stage.locator("#lyrics-lines");
-  await linesPanel.locator("summary").click();
-  const stampBtn = linesPanel.getByRole("button", { name: "00:01.50", exact: true });
-  await stampBtn.waitFor({ timeout: 10000 });
+  await stage.getByRole("button", { name: "Play from 00:01.50" }).waitFor({ timeout: 10000 });
 });
 
 await check("lyrics: Word sync ends by the service's event stream and flags words", async () => {
-  await stage.getByRole("button", { name: /Word sync/ }).click();
+  await stage.getByRole("button", { name: /^Word sync/ }).click();
   await stage.getByText(/words to review/).waitFor({ timeout: 20000 });
 });
 
 await check("lyrics: Review words accepts a flagged line", async () => {
-  await stage.getByRole("button", { name: /^Next to check/ }).click();
-  await stage.getByRole("button", { name: "Good line", exact: true }).click();
+  await stage.getByRole("button", { name: "Review words" }).click();
+  await stage.getByRole("button", { name: /Accept line/ }).click();
   await stage.getByText(/words to review/).waitFor({ state: "detached", timeout: 10000 });
+  await stage.getByRole("button", { name: "Line sync" }).first().click();
 });
 
 await check("lyrics: Publish sends the timed lines to the service", async () => {
@@ -265,36 +249,28 @@ await check("lyrics: Publish sends the timed lines to the service", async () => 
   }
 });
 
-await check("song: holds Lyrics card and navigates between Song and Lyrics", async () => {
+await check("song: holds Lyrics card and Review card, navigates to both", async () => {
   await stage
     .getByRole("button", { name: /Morning Song/ })
     .first()
     .click();
-  await stage.getByRole("button", { name: "Lyrics", exact: true }).waitFor({ timeout: 10000 });
-  await stage.getByText("Published", { exact: true }).waitFor({ timeout: 10000 });
-  await stage.getByRole("button", { name: "Lyrics", exact: true }).click();
-  await stage.getByRole("button", { name: /Publish \.lrc/ }).waitFor({ timeout: 10000 });
+  await stage.getByRole("button", { name: /Edit lyrics/ }).waitFor({ timeout: 10000 });
+  await stage.getByRole("button", { name: "Review words" }).waitFor({ timeout: 10000 });
+  await stage.getByRole("button", { name: "Review words" }).click();
+  await stage.getByText(/All words accepted|words to review/).waitFor({ timeout: 10000 });
+  await stage.getByRole("button", { name: "Lyrics" }).first().click();
+  await stage.getByRole("button", { name: "Publish .lrc" }).waitFor({ timeout: 10000 });
 });
 
-await check("lyrics: Insert below and Stamp work in the line editor", async () => {
-  const lineBar = stage.locator("#lyrics-line");
-  await lineBar.getByText("1 / 3", { exact: true }).waitFor({ timeout: 10000 });
-  await lineBar.getByRole("button", { name: "Line after" }).click();
-  await lineBar.getByRole("button", { name: "Line after" }).click();
-  await lineBar.getByText("3 / 3", { exact: true }).waitFor({ timeout: 5000 });
-  await lineBar.getByRole("button", { name: "Insert below" }).click();
-  await lineBar.getByText("4 / 4", { exact: true }).waitFor({ timeout: 5000 });
-  await page.waitForTimeout(100);
-  const textInput = lineBar.getByLabel("Line text");
-  await textInput.fill("fourth line here");
-  await textInput.press("Enter");
-  const linesPanel = stage.locator("#lyrics-lines");
-  await linesPanel.getByText("fourth line here").waitFor({ timeout: 5000 });
-  const stampBtn = lineBar.getByRole("button", { name: /^Stamp = now/ });
-  if (await stampBtn.isDisabled()) {
-    await stage.getByRole("button", { name: "Play (Space)" }).click();
-  }
-  await stampBtn.click();
+await check("lyrics: Add line and row Stamp CTAs work in the sync editor", async () => {
+  // Select row 3 so adding after selected creates line 4
+  await stage.getByRole("button", { name: "Stamp row 3" }).click();
+  await stage.getByRole("button", { name: "Add line" }).click();
+  await stage.getByLabel("Text of line 4").fill("fourth line here");
+  await page.keyboard.press("Enter");
+  await stage.getByText("fourth line here").waitFor({ timeout: 5000 });
+  await stage.getByRole("button", { name: "Stamp row 4" }).click();
+  await stage.getByRole("button", { name: "Save stamps" }).first().click();
   await stage.getByText("4 / 4 lines timed").waitFor({ timeout: 10000 });
 });
 

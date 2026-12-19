@@ -62,3 +62,10 @@
   --muted-foreground: 0 0% 52%;
   --border: 0 0% 9%;
 }
+
+/* Ensure card tile toolbars (Open, actions) stay visible on narrow phone screens even in hybrid browsers. */
+@media (max-width: 767px) {
+  article [role="group"][aria-label="Card toolbar"] {
+    opacity: 1 !important;
+  }
+}

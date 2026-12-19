@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import chlorofilPreset, { chlorofilContent } from "@chlorofil-os/react/tailwind-preset";
 
 /**
@@ -9,7 +10,11 @@ import chlorofilPreset, { chlorofilContent } from "@chlorofil-os/react/tailwind-
  */
 export default {
   presets: [chlorofilPreset],
-  content: ["./index.html", "./src/**/*.{ts,tsx}", ...chlorofilContent],
+  content: [
+    join(import.meta.dirname, "index.html"),
+    join(import.meta.dirname, "src/**/*.{ts,tsx}"),
+    ...chlorofilContent,
+  ],
   theme: {
     extend: {
       /*

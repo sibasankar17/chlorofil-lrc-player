@@ -5,8 +5,10 @@
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { fetchPeaks, type PeaksTrack } from "../lyrics/service";
-import type { WordTiming } from "../music/data";
-import { audio } from "../player/engine";
+import { formatStamp, type WordTiming } from "../music/data";
+import { audio, seek } from "../player/engine";
+import { computeLocalPeaks, isLocalSongId } from "../player/localAudio";
+import { getLocalPeaks } from "../player/localDsp";
 import type { Song } from "../subsonic/api";
 
 export interface Peaks {
@@ -27,8 +29,8 @@ const subscribe = (listener: () => void) => {
 };
 
 /**
- * A track's waveform, read from the service once per page: the vocals (default), the song as it
- * is (mix), the separated music, or the song's left / right channel; null when there is none yet.
+ * A track's waveform, read from browser storage (for local songs) or the service once per page:
+ * the vocals (default), mix, separated music, or left / right channel; null when not ready yet.
  */
 export function usePeaks(
   song: Song,
@@ -44,7 +46,13 @@ export function usePeaks(
     const key = `${song.id}\n${track}`;
     let asked = held.get(key);
     if (!asked) {
-      asked = fetchPeaks(song, track).catch(() => null);
+      asked = isLocalSongId(song.id)
+        ? getLocalPeaks(song.id, track)
+            .then((cached) =>
+              cached ?? (track === "mix" ? computeLocalPeaks(song.id).catch(() => null) : null),
+            )
+            .catch(() => null)
+        : fetchPeaks(song, track).catch(() => null);
       held.set(key, asked);
     }
     void asked.then((found) => {
@@ -74,7 +82,7 @@ export function forgetPeaks(songId: string): void {
 }
 
 const PAD = 0.6;
-const GRAB = 7;
+const GRAB = 14;
 
 export function Waveform({
   song,
@@ -93,13 +101,23 @@ export function Waveform({
   /** A word's start was dragged by `by` seconds. */
   onMove: (word: number, by: number) => void;
 }) {
-  const peaks = usePeaks(song);
+  const vocalsPeaks = usePeaks(song, "vocals");
+  const mixPeaks = usePeaks(song, "mix", vocalsPeaks === null);
+  const peaks = vocalsPeaks ?? mixPeaks;
   const canvas = useRef<HTMLCanvasElement>(null);
   const drag = useRef<{ word: number; from: number; at: number } | null>(null);
+  const hover = useRef<number | null>(null);
+  const [zoom, setZoom] = useState(1);
+
   const first = words[0];
   const last = words[words.length - 1];
-  const from = Math.max(0, (first?.start ?? 0) - PAD);
-  const to = (last?.end ?? 1) + PAD;
+  const baseFrom = Math.max(0, (first?.start ?? 0) - PAD);
+  const baseTo = Math.max(baseFrom + 0.5, (last?.end ?? 1) + PAD);
+  const center = (baseFrom + baseTo) * 0.5;
+  const halfSpan = ((baseTo - baseFrom) * 0.5) / zoom;
+  const from = Math.max(0, center - halfSpan);
+  const to = from + halfSpan * 2;
+
   const state = useRef({ words, chosen, live, from, to, peaks });
   state.current = { words, chosen, live, from, to, peaks };
 
@@ -110,50 +128,85 @@ export function Waveform({
     let frame = requestAnimationFrame(function draw() {
       frame = requestAnimationFrame(draw);
       const now = state.current;
-      // Rounded: the backing store is integer-sized, so a fractional ratio would resize it every frame.
-      const width = Math.round(element.clientWidth * devicePixelRatio);
-      const height = Math.round(element.clientHeight * devicePixelRatio);
+      const dpr = Math.min(2, devicePixelRatio || 1);
+      const width = Math.round(element.clientWidth * dpr);
+      const height = Math.round(element.clientHeight * dpr);
       if (element.width !== width || element.height !== height) {
         element.width = width;
         element.height = height;
       }
       const style = getComputedStyle(element);
-      const x = (time: number) => ((time - now.from) / (now.to - now.from)) * width;
+      const span = Math.max(0.1, now.to - now.from);
+      const x = (time: number) => ((time - now.from) / span) * width;
       context.clearRect(0, 0, width, height);
+
+      // Center zero hairline
+      context.fillStyle = style.color;
+      context.globalAlpha = 0.14;
+      context.fillRect(0, height / 2, width, dpr);
+
       if (now.peaks) {
         context.fillStyle = style.color;
-        context.globalAlpha = 0.45;
+        context.globalAlpha = 0.5;
         const start = Math.floor(now.from * now.peaks.rate);
-        const end = Math.ceil(now.to * now.peaks.rate);
-        const bar = Math.max(1, width / (end - start));
+        const end = Math.max(start + 1, Math.ceil(now.to * now.peaks.rate));
+        const bar = Math.max(dpr, width / (end - start));
         for (let index = start; index < end; index++) {
-          const level = ((now.peaks.peaks[index] ?? 0) / 255) * height;
+          const level = ((now.peaks.peaks[index] ?? 0) / 255) * (height * 0.86);
           context.fillRect(
             ((index - start) / (end - start)) * width,
             (height - level) / 2,
             bar,
-            level || 1,
+            Math.max(dpr, level),
           );
         }
         context.globalAlpha = 1;
       }
+
+      // Word boundaries and shaded chosen span
       now.words.forEach((word, index) => {
         const moved = drag.current?.word === index ? drag.current.at : word.start;
         const flagged = (word.flags?.length ?? 0) > 0;
+        const wx = x(moved);
+        const wEnd = x(word.end);
+        if (index === now.chosen && wEnd > wx) {
+          context.fillStyle = style.accentColor;
+          context.globalAlpha = 0.12;
+          context.fillRect(wx, 0, wEnd - wx, height);
+          context.globalAlpha = 1;
+        }
         context.fillStyle =
           index === now.chosen ? style.accentColor : flagged ? "#f59e0b" : style.color;
         context.fillRect(
-          x(moved),
+          wx,
           0,
-          index === now.chosen ? 3 * devicePixelRatio : devicePixelRatio,
+          index === now.chosen ? 2.5 * dpr : dpr,
           height,
         );
-        context.font = `${String(11 * devicePixelRatio)}px sans-serif`;
-        context.fillText(word.text, x(moved) + 4 * devicePixelRatio, 12 * devicePixelRatio);
+        context.font = `${String(11 * dpr)}px ui-sans-serif, sans-serif`;
+        context.fillText(word.text, wx + 4 * dpr, 13 * dpr);
       });
+
+      // Hover crosshair + timestamp readout
+      if (hover.current !== null && hover.current >= now.from && hover.current <= now.to) {
+        const hx = x(hover.current);
+        context.fillStyle = style.color;
+        context.globalAlpha = 0.35;
+        context.fillRect(hx, 0, dpr, height);
+        context.globalAlpha = 0.85;
+        context.font = `${String(10 * dpr)}px ui-monospace, monospace`;
+        const stamp = formatStamp(hover.current);
+        const tw = context.measureText(stamp).width;
+        const labelX = Math.min(width - tw - 6 * dpr, Math.max(4 * dpr, hx + 4 * dpr));
+        context.fillText(stamp, labelX, height - 6 * dpr);
+        context.globalAlpha = 1;
+      }
+
+      // Playhead marker
       if (now.live && audio.currentTime >= now.from && audio.currentTime <= now.to) {
-        context.fillStyle = "#ffffff";
-        context.fillRect(x(audio.currentTime), 0, devicePixelRatio, height);
+        const px = x(audio.currentTime);
+        context.fillStyle = "#22d39a";
+        context.fillRect(px, 0, 2 * dpr, height);
       }
     });
     return () => {
@@ -163,8 +216,8 @@ export function Waveform({
 
   const timeAt = (clientX: number): number => {
     const box = canvas.current?.getBoundingClientRect();
-    if (!box) return from;
-    return from + ((clientX - box.left) / box.width) * (to - from);
+    if (!box || box.width <= 0) return from;
+    return from + Math.max(0, Math.min(1, (clientX - box.left) / box.width)) * (to - from);
   };
   const nearest = (clientX: number): number => {
     const box = canvas.current?.getBoundingClientRect();
@@ -184,34 +237,82 @@ export function Waveform({
   if (peaks === null) {
     return (
       <p className="text-xs text-muted-foreground">
-        No waveform for this song yet: it comes with the next word sync.
+        No waveform for this song yet: separate vocals or run word sync to generate it.
       </p>
     );
   }
   return (
-    <canvas
-      ref={canvas}
-      role="img"
-      aria-label="Vocal waveform of the line with a handle at each word's start"
-      className="h-24 w-full cursor-ew-resize touch-none rounded-md bg-muted/40 text-foreground accent-primary"
-      onPointerDown={(event) => {
-        const word = nearest(event.clientX);
-        if (word < 0) return;
-        event.currentTarget.setPointerCapture(event.pointerId);
-        onChoose(word);
-        drag.current = { word, from: words[word]?.start ?? 0, at: words[word]?.start ?? 0 };
-      }}
-      onPointerMove={(event) => {
-        if (drag.current) drag.current.at = timeAt(event.clientX);
-      }}
-      onPointerUp={() => {
-        const done = drag.current;
-        drag.current = null;
-        if (done && Math.abs(done.at - done.from) >= 0.01) onMove(done.word, done.at - done.from);
-      }}
-      onPointerCancel={() => {
-        drag.current = null;
-      }}
-    />
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center justify-between text-[11px] tabular-nums text-muted-foreground">
+        <span>
+          {vocalsPeaks ? "Vocals" : "Mix"} · {formatStamp(from)} – {formatStamp(to)}
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.max(0.5, Math.round((z / 1.4) * 100) / 100))}
+            className="rounded border border-border px-2.5 py-1 hover:bg-muted sm:px-1.5 sm:py-0.5"
+            aria-label="Zoom out waveform"
+          >
+            −
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoom(1)}
+            className="rounded border border-border px-2.5 py-1 hover:bg-muted sm:px-1.5 sm:py-0.5"
+            aria-label="Reset waveform zoom"
+          >
+            {zoom === 1 ? "Fit" : `${zoom.toFixed(1)}×`}
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.min(6, Math.round(z * 1.4 * 100) / 100))}
+            className="rounded border border-border px-2.5 py-1 hover:bg-muted sm:px-1.5 sm:py-0.5"
+            aria-label="Zoom in waveform"
+          >
+            +
+          </button>
+        </span>
+      </div>
+      <canvas
+        ref={canvas}
+        role="img"
+        aria-label="Waveform of the line with draggable word handles and click-to-seek"
+        className="h-24 w-full cursor-crosshair touch-none rounded-md border border-border/60 bg-muted/30 text-foreground accent-primary"
+        onWheel={(event) => {
+          if (Math.abs(event.deltaY) < 4) return;
+          event.preventDefault();
+          setZoom((z) =>
+            Math.max(0.5, Math.min(6, Math.round(z * (event.deltaY < 0 ? 1.15 : 0.87) * 100) / 100)),
+          );
+        }}
+        onPointerDown={(event) => {
+          const word = nearest(event.clientX);
+          if (word >= 0) {
+            event.currentTarget.setPointerCapture(event.pointerId);
+            onChoose(word);
+            drag.current = { word, from: words[word]?.start ?? 0, at: words[word]?.start ?? 0 };
+          } else {
+            seek(timeAt(event.clientX));
+          }
+        }}
+        onPointerMove={(event) => {
+          const t = timeAt(event.clientX);
+          hover.current = t;
+          if (drag.current) drag.current.at = t;
+        }}
+        onPointerLeave={() => {
+          if (!drag.current) hover.current = null;
+        }}
+        onPointerUp={() => {
+          const done = drag.current;
+          drag.current = null;
+          if (done && Math.abs(done.at - done.from) >= 0.01) onMove(done.word, done.at - done.from);
+        }}
+        onPointerCancel={() => {
+          drag.current = null;
+        }}
+      />
+    </div>
   );
 }

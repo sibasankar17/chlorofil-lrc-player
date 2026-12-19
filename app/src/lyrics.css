@@ -10,7 +10,7 @@
   --lrc-unsung: hsl(var(--foreground) / 0.42);
   --lrc-muted: hsl(var(--muted-foreground));
   --lrc-dim: hsl(var(--muted-foreground) / 0.6);
-  --lrc-spring: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --lrc-spring: cubic-bezier(0.22, 1, 0.36, 1);
   position: relative;
   overflow: hidden;
   min-height: 0;
@@ -24,17 +24,20 @@
   align-items: baseline;
   width: 100%;
   border-radius: 8px;
-  padding: 7px 6px;
+  padding: 8px 10px;
   color: var(--lrc-muted);
-  scale: 0.93;
-  opacity: calc(1 - var(--d, 3) * 0.15);
-  filter: blur(calc(var(--d, 3) * 0.7px));
+  scale: 0.94;
+  opacity: calc(1 - var(--d, 3) * 0.17);
+  filter: blur(calc(min(var(--d, 3), 3) * 0.45px));
+  transform: translateZ(0);
+  backface-visibility: hidden;
+  will-change: translate, scale, opacity;
   transition:
-    translate var(--roll, 0.75s) var(--lrc-spring),
-    scale 0.55s var(--lrc-spring),
-    opacity 0.5s,
-    filter 0.5s,
-    color 0.4s;
+    translate var(--roll, 0.65s) var(--lrc-spring),
+    scale 0.52s var(--lrc-spring),
+    opacity 0.45s ease-out,
+    filter 0.45s ease-out,
+    color 0.35s ease-out;
 }
 .lrc-lines[data-stamps="true"] .lrc-line {
   grid-template-columns: 4.4rem minmax(0, 1fr);
@@ -52,8 +55,9 @@
 .lrc-line .tx {
   font-family: "Iowan Old Style", "Palatino Linotype", "Noto Serif", Georgia, serif;
   font-size: calc(clamp(1.15rem, 1.6vw + 0.5rem, 1.9rem) * var(--lyr-scale, 1));
-  line-height: 1.2;
+  line-height: 1.32;
   overflow-wrap: anywhere;
+  transition: scale 0.2s var(--lrc-spring);
 }
 .lrc-lines[data-font="sans"] .tx {
   font-family: inherit;
@@ -83,27 +87,28 @@
 }
 .lrc-line.far {
   visibility: hidden;
+  pointer-events: none;
 }
 .lrc-line.on {
   scale: 1;
   opacity: 1;
-  filter: none;
+  filter: blur(0px);
   color: var(--lrc-unsung);
 }
 .lrc-line.on .ts {
-  color: hsl(var(--primary));
+  color: var(--lrc-hi, hsl(var(--primary)));
 }
 .lrc-line.on .tx {
-  scale: calc(1 + var(--beat, 0) * 0.035 + var(--bass, 0) * 0.04);
+  scale: calc(1 + var(--beat, 0) * 0.025 + var(--bass, 0) * 0.03);
 }
 .lrc-line:enabled:hover,
 .lrc-line:focus-visible {
   opacity: 1;
-  filter: none;
+  filter: blur(0px);
   color: var(--lrc-text);
 }
 .lrc-lines[data-lines="three"] .lrc-line {
-  opacity: calc((1 - var(--d, 3) * 0.15) * clamp(0, 2 - var(--d, 3), 1));
+  opacity: calc((1 - var(--d, 3) * 0.18) * clamp(0, 2 - var(--d, 3), 1));
 }
 .lrc-lines[data-lines="focus"] .lrc-line:not(.on) {
   opacity: 0;
@@ -114,54 +119,120 @@
   -webkit-mask-image: none;
   mask-image: none;
 }
+/* Safe padding prevents background-clip: text from slicing serif overhangs and Devanagari matras. */
 .lrc-lines .w {
   display: inline-block;
   position: relative;
+  padding-block: 0.12em;
+  margin-block: -0.12em;
+  padding-inline: 0.04em;
+  margin-inline: -0.04em;
+  vertical-align: baseline;
+  backface-visibility: hidden;
+  will-change: transform, opacity;
   transition:
-    scale 0.18s var(--lrc-spring),
-    color 0.25s;
+    scale 0.22s var(--lrc-spring),
+    opacity 0.2s ease-out,
+    color 0.25s ease-out;
 }
+/* Unsung words stay calm and legible; active word reveals smoothly with vibrant palette sweep. */
 .lrc-line.on .w {
-  background: linear-gradient(
+  color: var(--lrc-unsung);
+  -webkit-text-fill-color: var(--lrc-unsung);
+  transform: translate3d(0, calc(var(--lift, 0) * -0.1em - var(--fx, 0) * 0.08em), 0);
+}
+.lrc-line.on .w.now {
+  background-image: linear-gradient(
     90deg,
-    var(--lrc-text) var(--wp, 0%),
-    var(--lrc-unsung) calc(var(--wp, 0%) + 12%)
+    var(--wc, var(--lrc-hi, hsl(var(--primary)))) 0%,
+    var(--lrc-text) max(0%, calc(var(--wp, 0%) - 14%)),
+    var(--wc, var(--lrc-hi, hsl(var(--primary)))) var(--wp, 0%),
+    var(--lrc-unsung) calc(var(--wp, 0%) + 14%)
   );
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
   -webkit-text-fill-color: transparent;
-  transform: translateY(calc(var(--lift, 0) * -0.1em - var(--fx, 0) * 0.16em));
+  filter: drop-shadow(
+    0 0 calc(0.22em + var(--high, 0) * 0.48em) var(--wc, var(--tone, hsl(var(--primary))))
+  );
 }
-.lrc-line.on .w.now {
-  filter: drop-shadow(0 0 calc(0.16em + var(--high, 0) * 0.7em) var(--tone, hsl(var(--primary))));
+.lrc-line.on .w.sung {
+  background-image: linear-gradient(
+    110deg,
+    var(--lrc-text) 0%,
+    var(--wc, var(--lrc-hi, hsl(var(--primary)))) 100%
+  );
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
 }
 
 /* what each transition looks like while a word is sung */
-.lrc-lines[data-style="pop"] .lrc-line.on .w {
-  transform-origin: 50% 90%;
+.lrc-lines[data-style="pop"] .lrc-line.on .w,
+.lrc-lines[data-style="cascade"] .lrc-line.on .w {
+  transform-origin: 50% 88%;
 }
 .lrc-lines[data-style="pop"] .lrc-line.on .w.now {
-  scale: 1.2;
+  scale: 1.15;
+}
+.lrc-lines[data-style="cascade"] .lrc-line.on .w.now {
+  scale: 1.07;
+}
+.lrc-lines[data-style="prism"] .lrc-line.on .w.now {
+  background-image: linear-gradient(
+    90deg,
+    var(--lrc-lo, hsl(var(--primary))) 0%,
+    var(--lrc-mid, var(--lrc-text)) calc(var(--wp, 0%) * 0.65),
+    var(--lrc-hi, hsl(var(--primary))) var(--wp, 0%),
+    var(--lrc-unsung) calc(var(--wp, 0%) + 16%)
+  );
+  scale: 1.08;
+  filter: drop-shadow(0 0 calc(0.26em + var(--high, 0) * 0.65em) var(--lrc-hi, hsl(var(--primary))));
+}
+.lrc-lines[data-style="prism"] .lrc-line.on .w.sung {
+  background-image: linear-gradient(
+    95deg,
+    var(--lrc-lo, hsl(var(--primary))) 0%,
+    var(--lrc-mid, var(--lrc-text)) 52%,
+    var(--lrc-hi, hsl(var(--primary))) 100%
+  );
 }
 .lrc-lines[data-style="type"] .lrc-line.on .w {
-  background: linear-gradient(90deg, var(--lrc-text) var(--wp, 0%), transparent var(--wp, 0%));
-  -webkit-background-clip: text;
-  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
   transform: none;
 }
 .lrc-lines[data-style="type"] .lrc-line.on .w.now {
+  background-image: linear-gradient(
+    90deg,
+    var(--wc, var(--lrc-text)) 0%,
+    var(--lrc-text) var(--wp, 0%),
+    transparent var(--wp, 0%)
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
   filter: none;
+}
+.lrc-lines[data-style="type"] .lrc-line.on .w.sung {
+  background: none;
+  color: var(--lrc-text);
+  -webkit-text-fill-color: var(--lrc-text);
 }
 .lrc-lines[data-style="type"] .lrc-line.on .w.now::after {
   content: "";
   position: absolute;
-  top: 0.14em;
-  bottom: 0.1em;
+  top: 0.2em;
+  bottom: 0.16em;
   left: min(var(--wp, 0%), 100%);
   width: 0.07em;
   background: var(--tone, hsl(var(--primary)));
-  animation: lrc-blink 0.45s steps(1) infinite;
+  animation: lrc-blink 0.48s steps(1) infinite;
 }
 .lrc-lines[data-style="spot"] .lrc-line.on .w {
   background: none;
@@ -170,16 +241,19 @@
   transform: none;
 }
 .lrc-lines[data-style="spot"] .lrc-line.on .w.sung {
-  color: var(--lrc-muted);
+  background: none;
+  -webkit-text-fill-color: currentColor;
+  color: var(--wc, var(--lrc-muted));
+  opacity: 0.82;
 }
 .lrc-lines[data-style="spot"] .lrc-line.on .w.now {
   color: var(--lrc-text);
-  scale: 1.14;
-  filter: drop-shadow(0 0 calc(0.3em + var(--high, 0) * 0.8em) var(--tone, var(--lrc-text)));
+  scale: 1.12;
+  filter: drop-shadow(0 0 calc(0.32em + var(--high, 0) * 0.72em) var(--wc, var(--tone, var(--lrc-text))));
 }
 .lrc-lines[data-style="wave"] .lrc-line.on .w {
-  animation: lrc-wave 1.4s ease-in-out infinite;
-  animation-delay: calc(var(--k, 0) * -0.14s);
+  animation: lrc-wave 1.6s ease-in-out infinite;
+  animation-delay: calc(var(--k, 0) * -0.16s);
 }
 .lrc-lines[data-style="neon"] .lrc-line.on .w {
   background: none;
@@ -189,20 +263,21 @@
 }
 .lrc-lines[data-style="neon"] .lrc-line.on .w.sung,
 .lrc-lines[data-style="neon"] .lrc-line.on .w.now {
+  background: none;
   -webkit-text-fill-color: var(--lrc-text);
   -webkit-text-stroke: 0;
   filter: none;
   text-shadow:
-    0 0 0.18em var(--tone, hsl(var(--primary))),
-    0 0 calc(0.4em + var(--bass, 0) * 0.8em) var(--tone, hsl(var(--primary))),
-    0 0 1.2em var(--tone, hsl(var(--primary)));
+    0 0 0.2em var(--wc, var(--tone, hsl(var(--primary)))),
+    0 0 calc(0.42em + var(--bass, 0) * 0.75em) var(--wc, var(--tone, hsl(var(--primary)))),
+    0 0 1.15em var(--tone, hsl(var(--primary)));
 }
 .lrc-lines[data-style="neon"] .lrc-line.on .w.now {
-  animation: lrc-flick 0.5s linear infinite;
+  animation: lrc-flick 0.55s linear infinite;
 }
 .lrc-lines[data-style="glitch"] .lrc-line.on .w.now {
-  filter: drop-shadow(0.07em 0 0 var(--lrc-lo, #ff5c7a))
-    drop-shadow(-0.07em 0 0 var(--lrc-hi, #58e6cf));
+  filter: drop-shadow(0.06em 0 0 var(--lrc-lo, #ff5c7a))
+    drop-shadow(-0.06em 0 0 var(--lrc-hi, #58e6cf));
   animation: lrc-jit 0.24s steps(1) infinite;
 }
 .lrc-lines[data-style="flip"] .lrc-line .tx {
@@ -212,17 +287,19 @@
   transform-origin: 50% 100%;
 }
 .lrc-lines[data-style="zoom"] .lrc-line.on .w.now {
-  scale: 1.08;
+  scale: 1.07;
 }
 .lrc-lines[data-style="eq"] .lrc-line.on .w {
   background: none;
   -webkit-text-fill-color: var(--wc, var(--lrc-text));
-  opacity: 0.5;
+  opacity: 0.55;
   transform-origin: 50% 100%;
-  transform: translateY(calc(var(--fx, 0) * -0.55em)) scaleY(calc(1 + var(--fx, 0) * 0.9));
+  transform: translate3d(0, calc(var(--fx, 0) * -0.42em), 0) scaleY(calc(1 + var(--fx, 0) * 0.65));
 }
 .lrc-lines[data-style="eq"] .lrc-line.on .w.now,
 .lrc-lines[data-style="eq"] .lrc-line.on .w.sung {
+  background: none;
+  -webkit-text-fill-color: var(--wc, var(--lrc-text));
   opacity: 1;
 }
 .lrc-lines[data-style="eq"] .lrc-line.on .tx {

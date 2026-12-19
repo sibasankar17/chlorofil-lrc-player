@@ -531,7 +531,10 @@ export const libraryType: CardTypeDef<LibraryData> = {
     const { synced, total } = coverage(children);
     const albums = albumsOf(children);
     return {
-      text: data.syncedAt === null ? "Not synced yet" : `${String(albums)} albums`,
+      text:
+        data.syncedAt === null && albums === 0
+          ? "Local or Navidrome"
+          : `${String(albums)} ${albums === 1 ? "album" : "albums"}`,
       metrics: [
         { label: "Albums", value: albums },
         { label: "Songs", value: total },

@@ -8,8 +8,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type FullContext, isRefusal, type ThumbnailContext } from "@chlorofil-os/core";
 import {
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Maximize2,
   Minimize2,
   MicOff,
@@ -35,6 +37,7 @@ import {
 import { useWakeLock } from "../player/wake";
 import {
   EQ_BANDS,
+  EQ_PRESETS,
   eqOf,
   filterOf,
   FILTERS,
@@ -42,11 +45,14 @@ import {
   LYRIC_FONTS,
   LYRIC_STYLES,
   PALETTES_IDS,
+  SPEED_PRESETS,
   stageOf,
   type StageOptions,
   type Visual,
+  VISUAL_GROUPS,
   VISUALS,
 } from "../player/sound";
+import { PALETTES } from "../player/features";
 import { soundsOn, type PlayerData } from "../types/player";
 import { usePlayerData } from "../workspace";
 import { Choice, Row, Section, Select, Slider, Toggle } from "./controls";
@@ -67,6 +73,14 @@ const OLED_NAMES = { auto: "auto (phones)", on: "on", off: "off" } as const;
 const VIZ_NAMES: Record<Visual, string> = {
   bars: "bars",
   radial: "radial",
+  chlorofil: "chlorofil",
+  aurora: "aurora",
+  kaleido: "kaleido",
+  nebula: "nebula",
+  synthwave: "synthwave",
+  ribbon: "ribbon",
+  lissajous: "lissajous",
+  waterfall: "waterfall",
   ridge: "ridge",
   spectro: "spectro",
   scope: "scope",
@@ -323,10 +337,10 @@ export function StageFull({ ctx }: { ctx: FullContext }) {
   );
   return (
     <section
-      className={`relative -mx-6 -my-6 flex min-h-full w-[calc(100%+3rem)] flex-1 flex-col ${oled.on ? "dark oled bg-background text-foreground" : ""}`}
+      className={`relative -mx-4 -my-4 flex min-h-full w-[calc(100%+2rem)] flex-1 flex-col sm:-mx-6 sm:-my-6 sm:w-[calc(100%+3rem)] ${oled.on ? "dark oled bg-background text-foreground" : ""}`}
       aria-label="Stage"
     >
-      {/* edge to edge: the stage leaves the card body's padding (the -6 margins) and the title sits
+      {/* edge to edge: the stage leaves the card body's padding and the title sits
           over the top of the picture */}
       <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center gap-2 bg-gradient-to-b from-background/80 to-transparent px-4 pb-8 pt-3 [&>button]:pointer-events-auto">
         <h3
@@ -350,7 +364,7 @@ export function StageFull({ ctx }: { ctx: FullContext }) {
         {full && (
           <div
             data-no-swipe
-            className={`absolute right-3 top-3 z-30 transition-opacity duration-500 ${idle ? "pointer-events-none opacity-0" : "opacity-60 hover:opacity-100"}`}
+            className={`absolute right-[max(0.75rem,env(safe-area-inset-right))] top-[max(0.75rem,env(safe-area-inset-top))] z-30 transition-opacity duration-500 ${idle ? "pointer-events-none opacity-0" : "opacity-60 hover:opacity-100"}`}
           >
             <IconButton label="Exit full screen" onClick={leave}>
               <Minimize2 className="h-4 w-4" />
@@ -359,7 +373,7 @@ export function StageFull({ ctx }: { ctx: FullContext }) {
         )}
         {full && (
           <p
-            className={`absolute left-4 right-14 top-4 z-30 truncate font-semibold transition-opacity duration-500 ${compact ? "text-sm" : "text-lg"} ${idle ? "opacity-0" : "opacity-80"}`}
+            className={`absolute left-[max(1rem,env(safe-area-inset-left))] right-14 top-[max(1rem,env(safe-area-inset-top))] z-30 truncate font-semibold transition-opacity duration-500 ${compact ? "text-sm" : "text-lg"} ${idle ? "opacity-0" : "opacity-80"}`}
           >
             {title || "Nothing playing"}
           </p>
@@ -378,9 +392,9 @@ export function StageFull({ ctx }: { ctx: FullContext }) {
             <span className="text-xs text-muted-foreground">{swipe.flash.place}</span>
           </div>
         )}
-        {/* in OLED mode the picture and the lyrics drift a few pixels, slowly, against burn-in */}
+        {/* in OLED mode the picture and the lyrics drift a few pixels, slowly, against burn-in; on compact phones stack visualizer above lyrics so they never collide */}
         <div
-          className={`relative flex-1 overflow-hidden transition-transform duration-[2000ms] ease-in-out ${full ? "" : compact ? "min-h-[60dvh]" : "min-h-[70vh]"}`}
+          className={`relative flex flex-1 flex-col overflow-hidden transition-transform duration-[2000ms] ease-in-out ${full ? "" : compact ? "min-h-[54dvh]" : "min-h-[70vh]"}`}
           style={shift ? { transform: shift } : undefined}
         >
           <Visualizer
@@ -389,10 +403,18 @@ export function StageFull({ ctx }: { ctx: FullContext }) {
             sparks={stage.sparks}
             hud={stage.hud}
             oled={oled.on}
-            className="absolute inset-0 h-full w-full"
+            className={
+              compact
+                ? "relative min-h-[200px] w-full flex-1"
+                : "absolute inset-0 h-full w-full"
+            }
           />
           <div
-            className={`absolute inset-x-0 bottom-0 bg-gradient-to-t from-background via-background/75 to-transparent pt-10 transition-[padding] duration-500 ${compact ? "px-2" : "px-8"} ${full && !idle ? "pb-36" : "pb-3"} ${sheet ? "h-[58%]" : "h-[40%]"}`}
+            className={
+              compact
+                ? `relative shrink-0 border-t border-border/30 bg-background/95 px-3 pt-3 transition-[padding] duration-500 ${full && !idle ? "pb-36" : "pb-4"} ${sheet ? "h-[46%] min-h-[190px] max-h-[320px]" : "h-[36%] min-h-[150px] max-h-[240px]"}`
+                : `absolute inset-x-0 bottom-0 bg-gradient-to-t from-background via-background/75 to-transparent px-8 pt-10 transition-[padding] duration-500 ${full && !idle ? "pb-36" : "pb-5"} ${sheet ? "h-[58%]" : "h-[40%]"}`
+            }
           >
             {lyricStage}
           </div>
@@ -429,19 +451,50 @@ export function StageFull({ ctx }: { ctx: FullContext }) {
       {/* the options stay at the bottom of the card while the stage scrolls under them; on a
           phone one row (the visual, the lyrics, a switch for the rest) so the stage keeps the screen */}
       <div
-        className={`sticky bottom-0 z-10 mt-auto flex flex-wrap items-center justify-center border-t border-border bg-background/95 px-3 py-2 backdrop-blur ${compact ? "gap-x-3 gap-y-2" : "gap-x-5 gap-y-2"}`}
+        className={`sticky bottom-0 z-10 mt-auto flex flex-wrap items-center justify-center border-t border-border bg-background/95 px-2.5 py-2 backdrop-blur ${compact ? "gap-x-2.5 gap-y-2" : "gap-x-2.5 gap-y-1.5"}`}
       >
         {compact ? (
-          <>
-            <Select
-              label="Visual"
-              value={stage.visual}
-              options={VISUALS}
-              names={VIZ_NAMES}
-              onPick={(value) => {
-                setStage("visual", value);
-              }}
-            />
+          <div className="flex w-full items-center gap-1.5 pb-[env(safe-area-inset-bottom)]">
+            <div className="inline-flex min-w-0 flex-1 items-center gap-0.5 rounded-md border border-border bg-card p-0.5">
+              <button
+                type="button"
+                aria-label="Previous visual"
+                onClick={() => {
+                  const at = VISUALS.indexOf(stage.visual);
+                  const prev = VISUALS[(at - 1 + VISUALS.length) % VISUALS.length] ?? stage.visual;
+                  setStage("visual", prev);
+                }}
+                className="shrink-0 rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+              <select
+                aria-label="Visual"
+                value={stage.visual}
+                onChange={(e) => {
+                  setStage("visual", e.target.value);
+                }}
+                className="min-w-0 flex-1 bg-transparent px-1 py-1 text-center text-xs font-medium capitalize text-foreground focus:outline-none"
+              >
+                {VISUALS.map((m) => (
+                  <option key={m} value={m} className="bg-popover text-popover-foreground">
+                    {VIZ_NAMES[m]}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                aria-label="Next visual"
+                onClick={() => {
+                  const at = VISUALS.indexOf(stage.visual);
+                  const next = VISUALS[(at + 1) % VISUALS.length] ?? stage.visual;
+                  setStage("visual", next);
+                }}
+                className="shrink-0 rounded p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
             <Select
               label="Lyrics"
               value={stage.lyricStyle}
@@ -460,33 +513,145 @@ export function StageFull({ ctx }: { ctx: FullContext }) {
             >
               <SlidersHorizontal className="h-4 w-4" />
             </IconButton>
-          </>
+          </div>
         ) : (
           <>
-            <Choice
-              label="Visual"
-              options={VISUALS}
-              value={stage.visual}
-              names={VIZ_NAMES}
-              onPick={(value) => {
-                setStage("visual", value);
-              }}
-            />
-            <Choice
-              label="Lyrics"
-              options={LYRIC_STYLES}
-              value={stage.lyricStyle}
-              names={LINES_NAMES}
-              onPick={(value) => {
-                setStage("lyricStyle", value);
-              }}
-            />
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <div className="inline-flex items-center gap-0.5 rounded-md border border-border bg-card p-0.5">
+                <button
+                  type="button"
+                  aria-label="Previous visual"
+                  onClick={() => {
+                    const at = VISUALS.indexOf(stage.visual);
+                    const prev = VISUALS[(at - 1 + VISUALS.length) % VISUALS.length] ?? stage.visual;
+                    setStage("visual", prev);
+                  }}
+                  className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <span className="min-w-[4.75rem] px-1 text-center text-xs font-medium capitalize text-foreground">
+                  {VIZ_NAMES[stage.visual]}
+                </span>
+                <button
+                  type="button"
+                  aria-label="Next visual"
+                  onClick={() => {
+                    const at = VISUALS.indexOf(stage.visual);
+                    const next = VISUALS[(at + 1) % VISUALS.length] ?? stage.visual;
+                    setStage("visual", next);
+                  }}
+                  className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Visual modes">
+                {VISUAL_GROUPS.map((group) => (
+                  <div key={group.id} className="inline-flex items-center gap-1 border-r border-border/60 pr-1.5 last:border-r-0 last:pr-0">
+                    <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+                      {group.label}
+                    </span>
+                    <select
+                      aria-label={`${group.label} visualizers`}
+                      value={(group.modes as readonly Visual[]).includes(stage.visual) ? stage.visual : ""}
+                      onChange={(e) => {
+                        if (e.target.value) setStage("visual", e.target.value);
+                      }}
+                      className={`rounded-md border px-1.5 py-0.5 text-xs capitalize ${
+                        (group.modes as readonly Visual[]).includes(stage.visual)
+                          ? "border-primary/60 bg-primary/10 font-medium text-primary"
+                          : "border-border bg-background text-muted-foreground"
+                      }`}
+                    >
+                      <option value="" disabled>
+                        Pick…
+                      </option>
+                      {group.modes.map((m) => (
+                        <option key={m} value={m}>
+                          {VIZ_NAMES[m]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ))}
+              </div>
+              <div className="inline-flex items-center gap-1" role="radiogroup" aria-label="Color palette">
+                {PALETTES_IDS.map((pid) => {
+                  const stops = PALETTES[pid];
+                  const active = stage.palette === pid;
+                  return (
+                    <button
+                      key={pid}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      title={`Palette: ${pid}`}
+                      aria-label={`Palette ${pid}`}
+                      onClick={() => {
+                        setStage("palette", pid);
+                      }}
+                      className={`h-3.5 w-3.5 rounded-full transition-transform ${
+                        active ? "scale-110 ring-2 ring-primary ring-offset-1 ring-offset-background" : "opacity-80 hover:scale-105 hover:opacity-100"
+                      }`}
+                      style={{
+                        background: `linear-gradient(135deg, ${stops[0]}, ${stops[1]}, ${stops[2]})`,
+                      }}
+                    />
+                  );
+                })}
+              </div>
+              <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                Lyrics
+                <Select
+                  label="Lyrics"
+                  value={stage.lyricStyle}
+                  options={LYRIC_STYLES}
+                  names={LINES_NAMES}
+                  onPick={(value) => {
+                    setStage("lyricStyle", value);
+                  }}
+                />
+              </label>
+            </div>
           </>
         )}
         {(!compact || more) && (
           <div
-            className={`flex flex-wrap items-center justify-center gap-x-5 gap-y-2 ${compact ? "w-full" : "contents"}`}
+            className={`flex flex-wrap items-center justify-center gap-x-4 gap-y-2.5 ${compact ? "w-full border-t border-border/60 pt-2" : "contents"}`}
           >
+            {compact && (
+              <div className="flex w-full items-center justify-center gap-2" role="radiogroup" aria-label="Color palette">
+                <span className="text-xs text-muted-foreground">Palette</span>
+                <div className="inline-flex items-center gap-2">
+                  {PALETTES_IDS.map((pid) => {
+                    const stops = PALETTES[pid];
+                    const active = stage.palette === pid;
+                    return (
+                      <button
+                        key={pid}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        title={`Palette: ${pid}`}
+                        aria-label={`Palette ${pid}`}
+                        onClick={() => {
+                          setStage("palette", pid);
+                        }}
+                        className={`h-5 w-5 rounded-full transition-transform ${
+                          active
+                            ? "scale-110 ring-2 ring-primary ring-offset-2 ring-offset-background"
+                            : "opacity-80 hover:opacity-100"
+                        }`}
+                        style={{
+                          background: `linear-gradient(135deg, ${stops[0]}, ${stops[1]}, ${stops[2]})`,
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
               HUD
               <Toggle
@@ -720,79 +885,257 @@ export function SoundFull() {
   const speed = data.speed ?? 1;
   const gains = eqOf(data);
   const filter = filterOf(data);
+  const [eqOpen, setEqOpen] = useState(false);
+  const [fineOpen, setFineOpen] = useState(false);
+
+  const activePreset = EQ_PRESETS.find((preset) =>
+    preset.gains.every((val, i) => (gains[i] ?? 0) === val),
+  );
+  const hasEqChange = gains.some((gain) => gain !== 0);
+  const hasFilter = filter.kind !== "off";
+
   return (
-    <section className="flex w-full flex-col gap-5 text-sm" aria-label="Sound">
-      <label className="flex flex-wrap items-center gap-3">
-        <span className="w-28 text-muted-foreground">Speed {speed.toFixed(2)}×</span>
-        <input
-          type="range"
-          min={0.5}
-          max={2}
-          step={0.05}
-          value={speed}
-          onChange={(event) => {
-            act("setSpeed", { value: Number(event.target.value) });
-          }}
-          aria-label="Playback speed"
-          className="h-1 min-w-0 flex-1 cursor-pointer accent-primary"
-        />
-      </label>
-      <div className="grid grid-cols-5 gap-x-4 gap-y-3 sm:grid-cols-10">
-        {EQ_BANDS.map((frequency, band) => (
-          <label key={frequency} className="flex flex-col items-center gap-1 text-xs">
-            <span className="tabular-nums text-muted-foreground">
-              {(gains[band] ?? 0) > 0 ? "+" : ""}
-              {gains[band] ?? 0}
-            </span>
-            <input
-              type="range"
-              min={-12}
-              max={12}
-              step={1}
-              value={gains[band] ?? 0}
-              onChange={(event) => {
-                act("setEq", { band, gain: Number(event.target.value) });
-              }}
-              aria-label={`Equaliser ${bandLabel(frequency)} Hz`}
-              className="h-1 w-full cursor-pointer accent-primary"
-            />
-            <span>{bandLabel(frequency)}</span>
-          </label>
-        ))}
-      </div>
-      <div className="flex flex-wrap items-center gap-3">
-        <Choice
-          label="Filter"
-          options={FILTERS}
-          value={filter.kind}
-          names={{ lowpass: "low-pass", highpass: "high-pass" }}
-          onPick={(kind) => {
-            act("setFilter", { kind, cutoff: filter.cutoff });
-          }}
-        />
-        <label className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground">
-          <span className="w-20 tabular-nums">
-            {filter.cutoff >= 1000
-              ? `${(filter.cutoff / 1000).toFixed(1)} kHz`
-              : `${String(Math.round(filter.cutoff))} Hz`}
+    <section className="flex w-full flex-col gap-4 text-sm sm:gap-6" aria-label="Sound">
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            Playback speed
+          </span>
+          <div className="flex items-center gap-1">
+            {SPEED_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => {
+                  act("setSpeed", { value: preset });
+                }}
+                className={`rounded-md border px-2.5 py-1 text-xs tabular-nums transition-colors sm:px-2 sm:py-0.5 ${
+                  Math.abs(speed - preset) < 0.01
+                    ? "border-primary/60 bg-primary/15 font-medium text-primary"
+                    : "border-border bg-background text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {preset}×
+              </button>
+            ))}
+          </div>
+        </div>
+        <label className="hidden items-center gap-3 sm:flex">
+          <span className="w-16 text-xs font-medium tabular-nums text-foreground">
+            {speed.toFixed(2)}×
           </span>
           <input
             type="range"
-            min={Math.log2(40)}
-            max={Math.log2(16000)}
+            min={0.5}
+            max={2}
             step={0.05}
-            value={Math.log2(filter.cutoff)}
-            disabled={filter.kind === "off"}
+            value={speed}
             onChange={(event) => {
-              act("setFilter", {
-                kind: filter.kind,
-                cutoff: Math.round(Math.pow(2, Number(event.target.value))),
-              });
+              act("setSpeed", { value: Number(event.target.value) });
             }}
-            aria-label="Filter cutoff"
-            className="h-1 min-w-0 flex-1 cursor-pointer accent-primary"
+            aria-label="Playback speed"
+            className="h-1.5 min-w-0 flex-1 touch-none cursor-pointer accent-primary"
           />
+          <span className="hidden text-[11px] text-muted-foreground sm:inline">Pitch preserved</span>
         </label>
+      </div>
+
+      <div className="flex flex-col gap-2.5 border-t border-border pt-3 sm:gap-3 sm:pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+            Equaliser
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-1">
+            {EQ_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => {
+                  act("setEqPreset", { gains: [...preset.gains] });
+                }}
+                className={`rounded-md border px-2.5 py-1 text-xs transition-colors sm:px-2 sm:py-0.5 ${
+                  activePreset?.id === preset.id
+                    ? "border-primary/60 bg-primary/15 font-medium text-primary"
+                    : "border-border bg-background text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {/* Mobile progressive reveal trigger for the 10-band fader rack */}
+        <button
+          type="button"
+          aria-expanded={eqOpen}
+          onClick={() => setEqOpen((open) => !open)}
+          className="flex w-full items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-muted sm:hidden"
+        >
+          <span className="inline-flex items-center gap-2">
+            <span>Custom 10-band EQ</span>
+            {hasEqChange && (
+              <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                {activePreset ? activePreset.label : "Custom"}
+              </span>
+            )}
+          </span>
+          {eqOpen ? (
+            <ChevronUp className="h-4 w-4 text-muted-foreground" aria-hidden />
+          ) : (
+            <ChevronDown className="h-4 w-4 text-muted-foreground" aria-hidden />
+          )}
+        </button>
+        <div
+          className={`${
+            eqOpen ? "grid" : "hidden sm:grid"
+          } grid-cols-5 gap-1.5 sm:grid-cols-10 sm:gap-2`}
+        >
+          {EQ_BANDS.map((frequency, band) => {
+            const gain = gains[band] ?? 0;
+            const pct = ((gain + 12) / 24) * 100;
+            const barBottom = gain >= 0 ? 50 : pct;
+            const barHeight = Math.abs(pct - 50);
+            return (
+              <label
+                key={frequency}
+                className="flex flex-col items-center gap-1 rounded-lg border border-border/70 bg-card px-1 py-2 text-xs sm:gap-2 sm:px-2 sm:py-3"
+              >
+                <span
+                  className={`whitespace-nowrap text-[10px] font-medium tabular-nums sm:text-[11px] ${
+                    gain === 0 ? "text-muted-foreground" : "text-primary"
+                  }`}
+                >
+                  {gain > 0 ? `+${String(gain)}` : String(gain)} dB
+                </span>
+                <div className="relative flex h-20 w-8 items-center justify-center sm:h-28">
+                  {/* Track */}
+                  <div
+                    aria-hidden
+                    className="pointer-events-none absolute inset-y-1 w-1.5 rounded-full bg-secondary"
+                  />
+                  {/* Center 0 dB hairline */}
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute inset-x-1 top-1/2 h-px -translate-y-1/2 bg-border"
+                  />
+                  {/* Active bipolar fill */}
+                  <span
+                    aria-hidden
+                    className={`pointer-events-none absolute w-1.5 rounded-full ${
+                      gain >= 0 ? "bg-primary" : "bg-primary/60"
+                    }`}
+                    style={{
+                      bottom: `${String(barBottom)}%`,
+                      height: `${String(barHeight)}%`,
+                    }}
+                  />
+                  {/* Thumb indicator */}
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute h-2.5 w-4 rounded-full bg-primary shadow-sm ring-1 ring-background/50"
+                    style={{ bottom: `calc(${String(pct)}% - 5px)` }}
+                  />
+                  <input
+                    type="range"
+                    min={-12}
+                    max={12}
+                    step={1}
+                    value={gain}
+                    onChange={(event) => {
+                      act("setEq", { band, gain: Number(event.target.value) });
+                    }}
+                    aria-label={`Equaliser ${bandLabel(frequency)} Hz`}
+                    className="absolute h-8 w-20 -rotate-90 touch-none cursor-pointer opacity-0 sm:w-28"
+                  />
+                </div>
+                <span className="font-mono text-[10px] text-muted-foreground">
+                  {bandLabel(frequency)}
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Mobile progressive reveal trigger for fine speed & tone filter */}
+      <div className="flex flex-col gap-2.5 border-t border-border pt-3 sm:pt-4">
+        <button
+          type="button"
+          aria-expanded={fineOpen}
+          onClick={() => setFineOpen((open) => !open)}
+          className="flex w-full items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium text-foreground transition-colors hover:bg-muted sm:hidden"
+        >
+          <span className="inline-flex items-center gap-2">
+            <span>Fine speed & filter</span>
+            {hasFilter && (
+              <span className="rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                {filter.kind === "lowpass" ? "Low-pass" : "High-pass"}
+              </span>
+            )}
+          </span>
+          {fineOpen ? (
+            <ChevronUp className="h-4 w-4 text-muted-foreground" aria-hidden />
+          ) : (
+            <ChevronDown className="h-4 w-4 text-muted-foreground" aria-hidden />
+          )}
+        </button>
+        <div
+          className={`${
+            fineOpen ? "flex" : "hidden sm:flex"
+          } flex-col gap-3 rounded-lg border border-border/70 bg-card/60 p-3 sm:flex-row sm:flex-wrap sm:items-center sm:rounded-none sm:border-0 sm:bg-transparent sm:p-0`}
+        >
+          <label className="flex w-full items-center gap-3 text-xs text-muted-foreground sm:hidden">
+            <span className="w-14 shrink-0 font-medium tabular-nums text-foreground">
+              {speed.toFixed(2)}×
+            </span>
+            <input
+              type="range"
+              min={0.5}
+              max={2}
+              step={0.05}
+              value={speed}
+              onChange={(event) => {
+                act("setSpeed", { value: Number(event.target.value) });
+              }}
+              aria-label="Fine playback speed"
+              className="h-1.5 min-w-0 flex-1 touch-none cursor-pointer accent-primary"
+            />
+          </label>
+          <div className="flex flex-wrap items-center gap-3 sm:w-full">
+            <Choice
+              label="Filter"
+              options={FILTERS}
+              value={filter.kind}
+              names={{ lowpass: "low-pass", highpass: "high-pass" }}
+              onPick={(kind) => {
+                act("setFilter", { kind, cutoff: filter.cutoff });
+              }}
+            />
+            <label className="flex w-full min-w-0 basis-full flex-1 items-center gap-2 text-xs text-muted-foreground sm:w-auto sm:min-w-[200px] sm:basis-auto">
+              <span className="w-20 tabular-nums text-foreground">
+                {filter.cutoff >= 1000
+                  ? `${(filter.cutoff / 1000).toFixed(1)} kHz`
+                  : `${String(Math.round(filter.cutoff))} Hz`}
+              </span>
+              <input
+                type="range"
+                min={Math.log2(40)}
+                max={Math.log2(16000)}
+                step={0.05}
+                value={Math.log2(filter.cutoff)}
+                disabled={filter.kind === "off"}
+                onChange={(event) => {
+                  act("setFilter", {
+                    kind: filter.kind,
+                    cutoff: Math.round(Math.pow(2, Number(event.target.value))),
+                  });
+                }}
+                aria-label="Filter cutoff"
+                className="h-1.5 min-w-0 flex-1 touch-none cursor-pointer accent-primary disabled:opacity-40"
+              />
+            </label>
+          </div>
+        </div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
         <label className="flex items-center gap-2 text-xs">

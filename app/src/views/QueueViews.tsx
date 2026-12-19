@@ -51,7 +51,9 @@ export function QueueFull({ ctx }: { ctx: FullContext }) {
     <section className="flex w-full flex-col gap-2" aria-label="Queue">
       <div className="flex items-center gap-2">
         <span className="text-sm text-muted-foreground">
-          {rows.length === 0 ? "empty" : `${String(rows.length)} songs · ${formatLength(total)}`}
+          {rows.length === 0
+            ? "empty"
+            : `${String(rows.length)} song${rows.length === 1 ? "" : "s"} · ${formatLength(total)}`}
         </span>
         {rows.length > 0 && (
           <button
@@ -109,7 +111,7 @@ export function QueueFull({ ctx }: { ctx: FullContext }) {
                   onClick={() => {
                     playerCommands.remove(row.entry);
                   }}
-                  className="shrink-0 rounded-full p-1 text-muted-foreground opacity-0 hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover:opacity-100"
+                  className="shrink-0 rounded-full p-1.5 text-muted-foreground opacity-60 hover:bg-muted hover:text-foreground focus-visible:opacity-100 sm:p-1 sm:opacity-0 sm:group-hover:opacity-100"
                 >
                   <X className="h-4 w-4" aria-hidden />
                 </button>

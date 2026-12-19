@@ -9,8 +9,10 @@ import {
   ArrowDown,
   ArrowDownWideNarrow,
   ArrowUp,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Merge,
   Plus,
   Scissors,
@@ -18,7 +20,7 @@ import {
   TextCursorInput,
   Trash2,
 } from "lucide-react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { formatStamp, parseStamp, type WordTiming } from "../music/data";
 import { type LineTiming, retext, setLineStart } from "../lyrics/wordEdits";
 import { lineCommands } from "../player/engine";
@@ -115,6 +117,7 @@ export function LineEditor({
   onStructure: () => void;
 }) {
   const textRef = useRef<HTMLInputElement>(null);
+  const [actionsOpen, setActionsOpen] = useState(false);
   const line = lines[at];
   if (!line) return null;
   const { card, timing, music } = line;
@@ -308,12 +311,12 @@ export function LineEditor({
           <ChevronRight className="h-4 w-4" />
         </IconButton>
         {music ? (
-          <span className="min-w-[12rem] flex-1 px-2 text-sm text-foreground">♪ music</span>
+          <span className="w-full min-w-0 basis-full flex-1 px-2 text-sm text-foreground sm:w-auto sm:min-w-[12rem] sm:basis-auto">♪ music</span>
         ) : (
           <input
             key={`${id}:${timing.text}`}
             ref={textRef}
-            className={`${FIELD} min-w-[12rem] flex-1 font-sans text-sm`}
+            className={`${FIELD} w-full min-w-0 basis-full flex-1 font-sans text-sm sm:w-auto sm:min-w-[12rem] sm:basis-auto`}
             defaultValue={timing.text}
             disabled={readOnly}
             aria-label="Line text"
@@ -324,7 +327,7 @@ export function LineEditor({
         )}
         <input
           key={`${id}:${startText}`}
-          className={`${FIELD} w-24`}
+          className={`${FIELD} w-[5.25rem] sm:w-24`}
           defaultValue={startText}
           placeholder="not timed"
           disabled={readOnly}
@@ -354,10 +357,27 @@ export function LineEditor({
               : "Play this song first: a stamp is the playhead's time"
           }
         >
-          <Stamp className="h-4 w-4" /> Stamp = now <kbd className={KBD}>L</kbd>
+          <Stamp className="h-4 w-4" /> Stamp = now <kbd className={`${KBD} hidden sm:inline-flex`}>L</kbd>
         </Button>
+        <button
+          type="button"
+          aria-expanded={actionsOpen}
+          onClick={() => setActionsOpen((open) => !open)}
+          className="ml-auto inline-flex shrink-0 items-center gap-1 rounded border border-border bg-secondary px-2 py-1 text-xs font-medium text-secondary-foreground sm:hidden"
+        >
+          {actionsOpen ? "Less" : "More"}
+          {actionsOpen ? (
+            <ChevronUp className="h-3.5 w-3.5" aria-hidden />
+          ) : (
+            <ChevronDown className="h-3.5 w-3.5" aria-hidden />
+          )}
+        </button>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 pl-[4.5rem]">
+      <div
+        className={`${
+          actionsOpen ? "flex" : "hidden sm:flex"
+        } flex-wrap items-center gap-1.5 sm:pl-[4.5rem]`}
+      >
         {!music && (
           <>
             <Button

@@ -57,6 +57,9 @@ import {
   textFact,
 } from "../music/data";
 import { lineCommands } from "../player/engine";
+import { isLocalSongId } from "../player/localAudio";
+import { hasLocalStems, separateLocalSong } from "../player/localDsp";
+import { runLocalWordSync } from "../player/localWordSync";
 import { serverLyrics, type Song, startScan } from "../subsonic/api";
 import { LINE } from "../types/names";
 import type { LyricsData } from "../types/lyrics";
@@ -133,10 +136,11 @@ async function navidromeLines(songId: string): Promise<LineData[]> {
  * that look-up is still running.
  */
 function useLyricsImport(ctx: LyricsContext, song: Song): boolean {
-  const [looking, setLooking] = useState(ctx.children.length === 0 && !ctx.readOnly);
+  const local = isLocalSongId(song.id);
+  const [looking, setLooking] = useState(ctx.children.length === 0 && !ctx.readOnly && !local);
   const asked = useRef(false);
   useEffect(() => {
-    if (!looking || asked.current) return;
+    if (!looking || asked.current || local) return;
     asked.current = true;
     void (async () => {
       const lines = await navidromeLines(song.id);
@@ -261,7 +265,7 @@ function PasteLyrics({
 /** Seconds between a line's stamp and its first aligned word past which the words are not taken. */
 const FAR_WORDS = 10;
 
-function useWordSync(ctx: LyricsContext, song: Song, lines: readonly ChildSummary[]) {
+function useWordSync(ctx: LyricsContext, song: Song, duration: number, lines: readonly ChildSummary[]) {
   const [job, setJob] = useState<Job>({ state: "none", log: [] });
   const [error, setError] = useState<string | null>(null);
   const active = job.state === "queued" || job.state === "running";
@@ -350,7 +354,9 @@ function useWordSync(ctx: LyricsContext, song: Song, lines: readonly ChildSummar
 
   // The job's state comes over the service's event stream; one read when the view mounts shows a
   // job that was already running.
+  const local = isLocalSongId(song.id);
   useEffect(() => {
+    if (local) return;
     fetchJob(song)
       .then(setJob)
       .catch(() => undefined);
@@ -359,10 +365,57 @@ function useWordSync(ctx: LyricsContext, song: Song, lines: readonly ChildSummar
       setJob({ state: event.state, log: event.log });
       if (event.state === "done") finish();
     });
-  }, [song, finish]);
+  }, [song, finish, local]);
 
   const start = () => {
     setError(null);
+    if (local) {
+      const inputs = timedPart.map((line) => {
+        const startVal = line.summary.facts?.[FACT.start];
+        return {
+          id: line.meta.id,
+          start: typeof startVal === "number" ? startVal : null,
+          text: textFact(line.summary.facts, FACT.text),
+          music: line.summary.facts?.[FACT.music] === true,
+        };
+      });
+      if (inputs.length === 0) {
+        setError("Stamp at least one line first so word sync knows where lines begin.");
+        return;
+      }
+      setJob({ state: "running", log: ["Aligning words in browser…"] });
+      void runLocalWordSync(song.id, inputs, duration)
+        .then(({ aligned, usedVocals }) => {
+          if (aligned.length === 0) {
+            setJob({ state: "none", log: [] });
+            setError("No lyric lines could be aligned. Stamp at least one sung line first.");
+            return;
+          }
+          const withFlags = flagWords(aligned.map((item) => item.words));
+          saveVersion(
+            latest.current.ctx.id,
+            latest.current.lines,
+            "Before browser word sync",
+            true,
+            latest.current.ctx.data.versions,
+          );
+          const ids = aligned.map((item) => item.id);
+          const wordsPayload = withFlags.map((words) => words as unknown as JsonValue);
+          lineCommands.setWords(ids, wordsPayload);
+          forgetPeaks(song.id);
+          const totalWords = withFlags.reduce((sum, list) => sum + list.length, 0);
+          setJob({ state: "none", log: [] });
+          latest.current.ctx.notify({
+            level: "success",
+            text: `Aligned ${String(totalWords)} words across ${String(ids.length)} lines in browser${usedVocals ? " (using separated vocals)" : " (using mix waveform)"}`,
+          });
+        })
+        .catch((cause: unknown) => {
+          setJob({ state: "none", log: [] });
+          setError(cause instanceof Error ? cause.message : "Browser word sync failed");
+        });
+      return;
+    }
     startWordSync(song, formatLrc(fromSummaries(timedPart)))
       .then((started) => {
         setJob(started);
@@ -383,9 +436,31 @@ function usePublish(
   lines: readonly ChildSummary[],
 ) {
   const [busy, setBusy] = useState(false);
+  const local = isLocalSongId(song.id);
   const publish = () => {
+    const lrcText = formatLrc(fromSummaries(lines).filter((line) => line.start !== null));
+    if (local) {
+      const stem = (song.path ? song.path.replace(/\.[^.]+$/, "") : song.title) || "lyrics";
+      const blob = new Blob([lrcText], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `${stem}.lrc`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      setTimeout(() => {
+        URL.revokeObjectURL(url);
+      }, 1000);
+      userCall("card.song.markPublished", {
+        cardId: songCard,
+        at: new Date().toISOString(),
+      });
+      ctx.notify({ level: "success", text: `Downloaded ${stem}.lrc` });
+      return;
+    }
     setBusy(true);
-    publishLrc(song, formatLrc(fromSummaries(lines).filter((line) => line.start !== null)))
+    publishLrc(song, lrcText)
       .then((path) => {
         userCall("card.song.markPublished", {
           cardId: songCard,
@@ -635,10 +710,25 @@ function useSeparation(song: Song, songCard: string, has: boolean) {
     files: [],
   });
   const [error, setError] = useState<string | null>(null);
+  const [progressText, setProgressText] = useState<string | null>(null);
   // Whether the last look found both tracks: when they appear (a separation finished), the
   // waveform lanes read the new vocals and music.
   const wasDone = useRef<boolean | null>(null);
+  const local = isLocalSongId(song.id);
   const read = useCallback(() => {
+    if (local) {
+      void hasLocalStems(song.id).then((exists) => {
+        setStems({
+          state: exists ? "done" : "none",
+          log: [],
+          files: exists ? ["vocals", "no_vocals"] : [],
+        });
+        if (exists && !has) userCall("card.song.markStems", { cardId: songCard, on: true });
+        if (exists && wasDone.current === false) forgetPeaks(song.id);
+        wasDone.current = exists;
+      });
+      return;
+    }
     fetchStems(song)
       .then((found) => {
         setStems(found);
@@ -648,15 +738,35 @@ function useSeparation(song: Song, songCard: string, has: boolean) {
         wasDone.current = done;
       })
       .catch(() => undefined);
-  }, [song, songCard, has]);
+  }, [song, songCard, has, local]);
   useEffect(() => {
     read();
+    if (local) return;
     return watchJobs((event) => {
       if (event.kind === "stems" && event.id === song.id) read();
     });
-  }, [read, song.id]);
+  }, [read, song.id, local]);
   const start = () => {
     setError(null);
+    if (local) {
+      setStems({ state: "running", log: [], files: [] });
+      setProgressText("Preparing audio…");
+      void separateLocalSong(song.id, (p) => {
+        setProgressText(p.message);
+      })
+        .then(() => {
+          setProgressText(null);
+          setStems({ state: "done", log: [], files: ["vocals", "no_vocals"] });
+          userCall("card.song.markStems", { cardId: songCard, on: true });
+          forgetPeaks(song.id);
+        })
+        .catch((cause: unknown) => {
+          setProgressText(null);
+          setStems({ state: "none", log: [], files: [] });
+          setError(cause instanceof Error ? cause.message : "Browser vocal separation failed");
+        });
+      return;
+    }
     startStems(song)
       .then(read)
       .catch((cause: unknown) => {
@@ -665,7 +775,7 @@ function useSeparation(song: Song, songCard: string, has: boolean) {
   };
   const done = has || stems.files.length === 2;
   const active = stems.state === "queued" || stems.state === "running";
-  return { stems, done, active, error, start };
+  return { stems, done, active, error, progressText, start };
 }
 
 /**
@@ -690,7 +800,7 @@ function Editor({
   const audioState = useAudio();
   const live = audioState.songId === song.id;
   const looking = useLyricsImport(ctx, song);
-  const sync = useWordSync(ctx, song, children);
+  const sync = useWordSync(ctx, song, duration, children);
   const separation = useSeparation(song, songCard, hasStems);
   const publishing = usePublish(ctx, song, songCard, children);
   // The text section starts open for a song without lines (to add them), closed otherwise.
@@ -796,13 +906,19 @@ function Editor({
                       variant={separation.done ? "secondary" : "primary"}
                       disabled={separation.done || separation.active || ctx.readOnly}
                       onClick={separation.start}
-                      title="Splits the song into vocals and music on the service (a few minutes): the waveform, the music stretches and the player's karaoke"
+                      title={
+                        isLocalSongId(song.id)
+                          ? "Separates center vocals and karaoke music right in your browser (stored in IndexedDB)"
+                          : "Splits the song into vocals and music on the service (a few minutes): the waveform, the music stretches and the player's karaoke"
+                      }
                     >
                       <MicOff className="h-4 w-4" />{" "}
                       {separation.done
                         ? "2 · Vocals separated"
                         : separation.active
-                          ? "2 · Separating vocals…"
+                          ? separation.progressText
+                            ? `2 · ${separation.progressText}`
+                            : "2 · Separating vocals…"
                           : "2 · Separate vocals"}
                     </Button>
                   </StepGroup>
@@ -819,14 +935,16 @@ function Editor({
                       title={
                         stamped === 0
                           ? "Stamp at least one line first: word sync times the words from the lines' times"
-                          : "Times every word from the lines' times, on the service"
+                          : isLocalSongId(song.id)
+                            ? "Aligns every word right in your browser using syllable weights & vocal energy peaks"
+                            : "Times every word from the lines' times, on the service"
                       }
                       onClick={sync.start}
                     >
                       <Wand2 className="h-4 w-4" />{" "}
-                      {sync.active ? "4 · Word sync running…" : "4 · Word sync"}
+                      {sync.active ? "4 · Aligning words…" : "4 · Word sync"}
                     </Button>
-                    {sync.job.state === "done" && (
+                    {!isLocalSongId(song.id) && sync.job.state === "done" && (
                       <Button
                         disabled={ctx.readOnly}
                         onClick={sync.apply}
@@ -843,18 +961,26 @@ function Editor({
                       <Pencil className="h-4 w-4" /> 5 · Correct
                     </Button>
                   </StepGroup>
-                  <div className="ml-auto flex flex-col gap-1">
+                  <div className="flex flex-col gap-1 sm:ml-auto">
                     <span className="px-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
                       Finish
                     </span>
                     <Button
                       variant={stamped > 0 && stamped === total ? "primary" : "secondary"}
                       disabled={publishing.busy || stamped === 0 || ctx.readOnly}
-                      title="Writes the timed lines beside the song in the library as an .lrc file"
+                      title={
+                        isLocalSongId(song.id)
+                          ? "Downloads the timed lines as an .lrc file"
+                          : "Writes the timed lines beside the song in the library as an .lrc file"
+                      }
                       onClick={publishing.publish}
                     >
                       <Upload className="h-4 w-4" />{" "}
-                      {publishing.busy ? "Publishing…" : "6 · Publish .lrc"}
+                      {isLocalSongId(song.id)
+                        ? "6 · Download .lrc"
+                        : publishing.busy
+                          ? "Publishing…"
+                          : "6 · Publish .lrc"}
                     </Button>
                   </div>
                 </div>

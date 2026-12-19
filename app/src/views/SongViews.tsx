@@ -29,6 +29,7 @@ import {
   ZONES,
 } from "../music/data";
 import { playerCommands } from "../player/engine";
+import { isLocalSongId } from "../player/localAudio";
 import { stageOf } from "../player/sound";
 import { coverUrl, type Song } from "../subsonic/api";
 import { LYRICS } from "../types/names";
@@ -60,7 +61,7 @@ export function subsonicSong(title: string, data: SongData): Song {
  */
 function useAnalysis(ctx: SongContext, song: Song): void {
   const asked = useRef(false);
-  const missing = !ctx.data.analysis && !ctx.readOnly;
+  const missing = !ctx.data.analysis && !ctx.readOnly && !isLocalSongId(song.id);
   const { callAction } = ctx;
   useEffect(() => {
     if (!missing || asked.current) return;
@@ -125,14 +126,16 @@ function useRaag(ctx: SongContext, song: Song) {
       .then(take)
       .catch(() => undefined);
   }, [song, take]);
+  const local = isLocalSongId(song.id);
   useEffect(() => {
+    if (local) return;
     if (!has && !readOnly) read();
     return watchJobs((event) => {
       if (event.kind !== "raag" || event.id !== song.id) return;
       setState(event.state);
       if (event.state === "done") read();
     });
-  }, [has, readOnly, song.id]); // eslint-disable-line react-hooks/exhaustive-deps -- asked once per song, then on its job's end
+  }, [has, readOnly, song.id, local]); // eslint-disable-line react-hooks/exhaustive-deps -- asked once per song, then on its job's end
   const start = () => {
     startRaag(song)
       .then(take)
@@ -263,16 +266,40 @@ export function SongFull({ ctx }: { ctx: SongContext }) {
     else playerCommands.play(id);
   };
   return (
-    <div className="flex w-full flex-col gap-5">
-      <div className="flex items-center gap-4">
-        <Cover src={coverUrl(data.cover ?? undefined, 300)} size="h-28 w-28" alt="" />
-        <div className="flex min-w-0 flex-col gap-2">
-          <p className="truncate text-sm text-muted-foreground">
+    <div className="flex w-full flex-col gap-4 sm:gap-5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
+        <div className="flex items-center gap-3 sm:gap-4">
+          <Cover src={coverUrl(data.cover ?? undefined, 300)} size="h-20 w-20 sm:h-28 sm:w-28" alt="" />
+          <div className="flex min-w-0 flex-1 flex-col gap-1.5 sm:hidden">
+            <p className="truncate text-xs text-muted-foreground">
+              {[data.artist, data.album, data.year, formatLength(data.duration)]
+                .filter(Boolean)
+                .join(" · ")}
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {ctx.summary.status && (
+                <Badge tone={ctx.summary.status.tone === "neutral" ? "neutral" : "info"}>
+                  {ctx.summary.status.label}
+                </Badge>
+              )}
+              {total > 0 && (
+                <Badge tone="neutral">
+                  {stamped} / {total} lines timed
+                </Badge>
+              )}
+              {flaggedWords > 0 && <Badge tone="warning">{flaggedWords} words to review</Badge>}
+              {data.publishedAt && <Badge tone="success">Published</Badge>}
+              {stemsReady && <Badge tone="info">Karaoke ready</Badge>}
+            </div>
+          </div>
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col gap-2">
+          <p className="hidden truncate text-sm text-muted-foreground sm:block">
             {[data.artist, data.album, data.year, formatLength(data.duration)]
               .filter(Boolean)
               .join(" · ")}
           </p>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="hidden flex-wrap items-center gap-1.5 sm:flex">
             {ctx.summary.status && (
               <Badge tone={ctx.summary.status.tone === "neutral" ? "neutral" : "info"}>
                 {ctx.summary.status.label}
@@ -319,7 +346,7 @@ export function SongFull({ ctx }: { ctx: SongContext }) {
             >
               <MicVocal className="h-4 w-4" /> Lyrics
             </Button>
-            {!raag.has && (
+            {!raag.has && !isLocalSongId(data.songId) && (
               <Button
                 disabled={raag.running || ctx.readOnly}
                 title="Reads the melody on the service: Sa, swaras and the closest raag, for the Sorter (minutes for a song without a vocal stem)"
